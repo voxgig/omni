@@ -56,9 +56,10 @@ jobs:
           - { lang: cpp, apt: '' }
           - { lang: lua, apt: lua5.4 }
           - { lang: php, apt: php-cli }
-          # No opam file to resolve - the port builds with plain ocamlc,
-          # and Ubuntu's 4.14 is the version it targets.
-          - { lang: ocaml, apt: ocaml-nox }
+          # No opam file to resolve - the port builds with plain ocamlc from
+          # the runner's own package. 26.04 has no ocaml-nox; ocaml is the
+          # package on 24.04 and 26.04 alike.
+          - { lang: ocaml, apt: ocaml }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install toolchain
@@ -219,12 +220,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      # SwiftyLab rather than swift-actions/setup-swift: the latter targets
-      # Node 20 at every published version including its v3 pre-release, and
-      # Node 20 actions are refused. Same `swift-version` input.
-      - uses: SwiftyLab/setup-swift@38f54a76b70d989321de9dc7c840618c08cf56e9 # v1.14.0
-        with:
-          swift-version: '5.10'
+      # swift.org builds each release once per Ubuntu release, and a build for
+      # an older release can fail on a newer one: on 26.04 the 24.04 build of
+      # 5.10 cannot load libxml2.so.2. The step reads the runner's release and
+      # fetches the build made for it, so no setup action is needed. A release
+      # swift.org has no build for fails at the download, naming the URL.
+      - run: |
+          release=$(. /etc/os-release && echo "$VERSION_ID")
+          curl -fsSL -o /tmp/swift.tar.gz \
+            "https://download.swift.org/swift-6.4.3-release/ubuntu${release//./}/swift-6.4.3-RELEASE/swift-6.4.3-RELEASE-ubuntu${release}.tar.gz"
+          sudo mkdir -p /opt/swift
+          sudo tar xzf /tmp/swift.tar.gz -C /opt/swift --strip-components=1
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
       - run: make test-swift
 
   dart:
