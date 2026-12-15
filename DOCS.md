@@ -818,6 +818,23 @@ The shim wraps struct's SDK as an omni provider, and forwards `utility()`
 and `tester()`, so test code that reaches through the returned `client`
 keeps working.
 
+The provider is built by prototype delegation over the SDK instance
+(`Object.assign(Object.create(sdk), hooks)`), so every SDK member reads
+through it: a subject that reaches `ctx.client.options()` or a field such
+as `ctx.client._mode` sees the SDK's own. A `DEF.client` entry's provider is
+built the same way over the instance `tester()` returns. The hooks the shim
+sets — `subject`, `client`, `contextify`, `inject`, `utility`, `tester` and
+`sdk` — take precedence over SDK members of the same name, and an omni hook
+the shim does not set, such as `errify`, is read from the SDK when it has
+one.
+
+Delegation forwards reads, not writes. An assignment through the provider,
+such as `client._features = ...`, sets a property on the provider and the
+SDK never sees it, and an SDK method called through the provider runs with
+the provider as `this`, so a method that assigns to `this` writes to the
+provider too. The `sdk` member is the instance itself: write through
+`client.sdk` when the SDK must see the change.
+
 Verify with:
 
 ```sh
