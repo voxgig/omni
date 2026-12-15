@@ -375,6 +375,9 @@ final class Runner
         if ($err instanceof \Throwable) {
             return ['name' => (new \ReflectionClass($err))->getShortName(), 'message' => $err->getMessage()];
         }
+        if (Util::ismap($err)) {
+            return array_merge(['name' => 'Error'], $err);
+        }
         return ['name' => 'Error', 'message' => (string) $err];
     }
 
@@ -390,7 +393,13 @@ final class Runner
 
     public static function errmessage($err): string
     {
-        return $err instanceof \Throwable ? $err->getMessage() : (string) $err;
+        if ($err instanceof \Throwable) {
+            return $err->getMessage();
+        }
+        if (is_array($err) && is_string($err['message'] ?? null)) {
+            return $err['message'];
+        }
+        return (string) $err;
     }
 
     /** The label of one entry, for failure messages. */
@@ -495,7 +504,8 @@ final class Runner
     /** Check that every leaf of `check` is present, and matches, in `base`. */
     public static function match(array $flags, int $index, array $entry, $check, $base): void
     {
-        $cbase = Util::clone($base);
+        // Read the base directly: a clone recurses forever on a cyclic base.
+        $cbase = $base;
 
         $at = function (array $path): string {
             return 0 === count($path) ? '<root>' : Util::pathify($path);
