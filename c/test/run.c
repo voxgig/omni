@@ -1147,6 +1147,91 @@ static void extsuite(void) {
             "fib[2]: result mismatch");
 }
 
+/* ---- live-object safety ------------------------------------------- */
+
+/* A parent that reaches a child, and a child that reaches the parent
+ * again. A JSON spec cannot carry a cycle, so it is pinned here. */
+static omni_json *cyclic(omni_json *ctx) {
+  omni_json *client = omni_map(POOL);
+  omni_map_set(client, "name", omni_str(POOL, "client"));
+  omni_map_set(client, "rootctx", ctx);
+  omni_map_set(ctx, "client", client);
+  omni_map_set(ctx, "opname", omni_str(POOL, "load"));
+  return ctx;
+}
+
+static omni_json *provider_cyclic(omni_provider *self, omni_json *val) {
+  (void)self;
+  return cyclic(val);
+}
+
+static omni_result subject_one(omni_subject *self, omni_json **args, size_t nargs) {
+  omni_result result;
+  (void)self;
+  (void)args;
+  (void)nargs;
+  result.val = omni_num(POOL, 1);
+  result.err = NULL;
+  return result;
+}
+
+static int liverun(const char *opname, char **errout) {
+  omni_provider *provider = (omni_provider *)omni_pool_alloc(POOL, sizeof(omni_provider));
+  char spec[256];
+
+  provider->subject = NULL;
+  provider->client = NULL;
+  provider->contextify = provider_cyclic;
+  provider->data = NULL;
+  provider->errify = NULL;
+
+  snprintf(spec, sizeof(spec),
+           "{\"OMNI\":{\"version\":1},\"fib\":{\"g\":{\"set\":[{\"ctx\":{},\"out\":1,"
+           "\"match\":{\"ctx\":{\"opname\":\"%s\"}}}]}}}",
+           opname);
+  return extrun(provider, spec, omni_flags_default(), makesubject(subject_one, NULL), errout);
+}
+
+static void livesuite(void) {
+  char *err = NULL;
+
+  if (wanted("live match reads a cyclic base")) {
+    report("live match reads a cyclic base", 0 != liverun("load", &err), err);
+  }
+
+  if (wanted("live match still fails a mismatch on a cyclic base")) {
+    err = NULL;
+    report("live match still fails a mismatch on a cyclic base", 0 == liverun("save", &err),
+           "omni: a mismatch passed");
+  }
+
+  if (wanted("live jsonstr renders a cycle")) {
+    char *out = omni_jsonstr(POOL, cyclic(omni_map(POOL)));
+    report("live jsonstr renders a cycle",
+           NULL == strstr(out, "[Circular]") || NULL == strstr(out, "\"opname\":\"load\""), out);
+  }
+
+  if (wanted("live jsonstr renders a shared value in full")) {
+    omni_json *shared = omni_map(POOL);
+    omni_json *pair = omni_map(POOL);
+    omni_json *list = omni_list(POOL);
+    char *pairstr;
+    char *liststr;
+
+    omni_map_set(shared, "a", omni_num(POOL, 1));
+    omni_map_set(pair, "x", shared);
+    omni_map_set(pair, "y", shared);
+    omni_list_push(list, shared);
+    omni_list_push(list, shared);
+    pairstr = omni_jsonstr(POOL, pair);
+    liststr = omni_jsonstr(POOL, list);
+    report("live jsonstr renders a shared value in full",
+           0 != strcmp(pairstr, "{\"x\":{\"a\":1},\"y\":{\"a\":1}}") ||
+               0 != strcmp(liststr, "[{\"a\":1},{\"a\":1}]"),
+           pairstr);
+  }
+}
+
 int main(int argc, char **argv) {
   char *path;
   char *err = NULL;
@@ -1225,6 +1310,7 @@ int main(int argc, char **argv) {
   nanequality();
   unicodeescapes();
   extsuite();
+  livesuite();
 
   printf("\n%d passed, %d failed\n", PASSCOUNT, FAILCOUNT);
 
