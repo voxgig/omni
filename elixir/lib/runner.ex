@@ -201,6 +201,8 @@ defmodule Voxgig.Omni.Runner do
   end
 
   @doc "The JSON form of an error: always at least {name,message}."
+  def errify(err) when is_map(err) and not is_struct(err), do: Map.merge(%{"name" => "Error"}, err)
+
   def errify(err) do
     %{"name" => err.__struct__ |> Module.split() |> List.last(), "message" => errmessage(err)}
   end
@@ -221,6 +223,7 @@ defmodule Voxgig.Omni.Runner do
 
   @doc "The message an `err` expectation matches."
   def errmessage(%{message: message}) when is_binary(message), do: message
+  def errmessage(%{"message" => message}) when is_binary(message), do: message
   def errmessage(err) when is_exception(err), do: Exception.message(err)
   def errmessage(err), do: to_string(err)
 
