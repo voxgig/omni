@@ -510,6 +510,7 @@ fun main(args: Array<String>) {
     }
 
     extsuite()
+    livesuite()
 
     println("\n$passcount passed, $failcount failed")
 
