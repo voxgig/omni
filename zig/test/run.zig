@@ -1061,6 +1061,53 @@ fn extsuite(io: std.Io) !void {
     );
 }
 
+// Live-object safety. A copied array or object header shares its storage,
+// so a value can reach itself; a JSON spec cannot carry that, so it is
+// pinned here. A parent reaches a child, and the child the parent again.
+fn cyclic() !omni.Json {
+    var ctx: std.json.ObjectMap = .{};
+    var client: std.json.ObjectMap = .{};
+    try ctx.put(ALLOC, "opname", .{ .string = "load" });
+    try ctx.put(ALLOC, "client", .null);
+    try client.put(ALLOC, "name", .{ .string = "client" });
+    try client.put(ALLOC, "rootctx", .{ .object = ctx });
+    ctx.getPtr("client").?.* = .{ .object = client };
+    return .{ .object = ctx };
+}
+
+fn livesuite() !void {
+    if (wanted("live jsonstr renders a cycle")) {
+        const out = try omni.jsonstr(ALLOC, try cyclic());
+        const ok = null != std.mem.indexOf(u8, out, "[Circular]") and
+            null != std.mem.indexOf(u8, out, "\"opname\":\"load\"");
+        report("live jsonstr renders a cycle", if (ok) null else out);
+    }
+
+    if (wanted("live jsonstr renders a self-holding list")) {
+        var list: std.json.Array = .init(ALLOC);
+        try list.append(.null);
+        list.items[0] = .{ .array = list };
+        const out = try omni.jsonstr(ALLOC, .{ .array = list });
+        report("live jsonstr renders a self-holding list", if (std.mem.eql(u8, "[\"[Circular]\"]", out)) null else out);
+    }
+
+    if (wanted("live jsonstr renders a shared value in full")) {
+        var shared: std.json.ObjectMap = .{};
+        try shared.put(ALLOC, "a", .{ .integer = 1 });
+        var pair: std.json.ObjectMap = .{};
+        try pair.put(ALLOC, "x", .{ .object = shared });
+        try pair.put(ALLOC, "y", .{ .object = shared });
+        var list: std.json.Array = .init(ALLOC);
+        try list.append(.{ .object = shared });
+        try list.append(.{ .object = shared });
+        const pairstr = try omni.jsonstr(ALLOC, .{ .object = pair });
+        const liststr = try omni.jsonstr(ALLOC, .{ .array = list });
+        const ok = std.mem.eql(u8, "{\"x\":{\"a\":1},\"y\":{\"a\":1}}", pairstr) and
+            std.mem.eql(u8, "[{\"a\":1},{\"a\":1}]", liststr);
+        report("live jsonstr renders a shared value in full", if (ok) null else pairstr);
+    }
+}
+
 pub fn main(init: std.process.Init) !void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -1138,6 +1185,7 @@ pub fn main(init: std.process.Init) !void {
     try checkmessage();
     try checknan();
     try extsuite(init.io);
+    try livesuite();
 
     std.debug.print("\n{d} passed, {d} failed\n", .{ PASSCOUNT, FAILCOUNT });
 

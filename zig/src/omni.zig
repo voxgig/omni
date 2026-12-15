@@ -317,7 +317,37 @@ pub fn quote(alloc: std.mem.Allocator, val: []const u8) ![]const u8 {
 
 /// Compact JSON text with map keys sorted, identical in every port.
 pub fn jsonstr(alloc: std.mem.Allocator, val: Maybe) error{OutOfMemory}![]const u8 {
+    return jsonstrseen(alloc, val, null);
+}
+
+/// An ancestor of the value being rendered, by the address of its storage.
+const Seen = struct {
+    addr: usize,
+    up: ?*const Seen,
+};
+
+// A copied array or object header shares its storage, so a container can
+// reach itself: one whose storage is already an ancestor renders as
+// "[Circular]", while one shared by two siblings renders in full.
+fn storage(entry: Json) usize {
+    return switch (entry) {
+        .array => |list| if (0 < list.items.len) @intFromPtr(list.items.ptr) else 0,
+        .object => |map| if (0 < map.count()) @intFromPtr(map.keys().ptr) else 0,
+        else => 0,
+    };
+}
+
+fn jsonstrseen(alloc: std.mem.Allocator, val: Maybe, up: ?*const Seen) error{OutOfMemory}![]const u8 {
     const entry = val orelse return "undefined";
+
+    const addr = storage(entry);
+    if (0 != addr) {
+        var at = up;
+        while (at) |seen| : (at = seen.up) {
+            if (addr == seen.addr) return quote(alloc, "[Circular]");
+        }
+    }
+    const seen: Seen = .{ .addr = addr, .up = up };
 
     return switch (entry) {
         .null => "null",
@@ -329,7 +359,7 @@ pub fn jsonstr(alloc: std.mem.Allocator, val: Maybe) error{OutOfMemory}![]const 
             try out.append(alloc, '[');
             for (list.items, 0..) |item, index| {
                 if (0 < index) try out.append(alloc, ',');
-                try out.appendSlice(alloc, try jsonstr(alloc, item));
+                try out.appendSlice(alloc, try jsonstrseen(alloc, item, &seen));
             }
             try out.append(alloc, ']');
             break :blk out.items;
@@ -348,7 +378,7 @@ pub fn jsonstr(alloc: std.mem.Allocator, val: Maybe) error{OutOfMemory}![]const 
                 if (0 < index) try out.append(alloc, ',');
                 try out.appendSlice(alloc, try quote(alloc, key));
                 try out.append(alloc, ':');
-                try out.appendSlice(alloc, try jsonstr(alloc, map.get(key).?));
+                try out.appendSlice(alloc, try jsonstrseen(alloc, map.get(key).?, &seen));
             }
             try out.append(alloc, '}');
             break :blk out.items;
