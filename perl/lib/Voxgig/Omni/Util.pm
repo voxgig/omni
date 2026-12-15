@@ -15,7 +15,7 @@ use strict;
 use warnings;
 
 use JSON::PP ();
-use Scalar::Util qw(blessed looks_like_number);
+use Scalar::Util qw(blessed looks_like_number refaddr);
 
 use Exporter 'import';
 
@@ -211,20 +211,29 @@ sub quote {
 }
 
 # Compact JSON text with map keys sorted, identical in every port.
+# `$seen` holds the ancestors of `$val` only, so a cycle renders as
+# "[Circular]" while a value shared by two siblings renders in full.
 sub jsonstr {
-    my ($val) = @_;
+    my ( $val, $seen ) = @_;
 
     return 'undefined' if isabsent($val);
     return 'null'      if !defined $val;
     return ( $val ? 'true' : 'false' ) if isbool($val);
 
-    if ( islist($val) ) {
-        return '[' . join( ',', map { jsonstr($_) } @$val ) . ']';
-    }
+    if ( islist($val) || ismap($val) ) {
+        $seen ||= {};
+        my $addr = refaddr($val);
+        return quote('[Circular]') if $seen->{$addr};
 
-    if ( ismap($val) ) {
-        return '{'
-          . join( ',', map { quote($_) . ':' . jsonstr( $val->{$_} ) } sort keys %$val ) . '}';
+        $seen->{$addr} = 1;
+        my $out =
+          islist($val)
+          ? '[' . join( ',', map { jsonstr( $_, $seen ) } @$val ) . ']'
+          : '{'
+          . join( ',', map { quote($_) . ':' . jsonstr( $val->{$_}, $seen ) } sort keys %$val )
+          . '}';
+        delete $seen->{$addr};
+        return $out;
     }
 
     return '[Function]' if ref($val) eq 'CODE';

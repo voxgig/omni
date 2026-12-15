@@ -76,18 +76,20 @@ function callerdir() {
   return process.cwd()
 }
 
-// Wrap a struct SDK client as an omni provider. The wrapper also forwards
-// `utility()` and `tester()`, so test code that reaches through the
-// returned client keeps working unchanged.
+// Wrap a struct SDK client as an omni provider. The provider delegates to
+// the SDK by prototype, so every SDK member reads through it, and test code
+// that reaches through the returned client keeps working unchanged. An
+// assignment lands on the provider, not the SDK: `sdk` is the instance to
+// write to.
 function structprovider(sdk) {
-  return {
+  const hooks = {
     // struct resolves a subject from the utility, or from utility.struct.
     subject: (name) => {
       const utility = sdk.utility()
       return utility[name] || (utility.struct && utility.struct[name])
     },
 
-    // A DEF.client entry becomes another SDK instance.
+    // A DEF.client entry becomes another SDK instance, wrapped the same way.
     client: async (options) => structprovider(await sdk.tester(options)),
 
     // struct's SDK supplies its own context wrapper.
@@ -113,6 +115,8 @@ function structprovider(sdk) {
     tester: (options) => sdk.tester(options),
     sdk,
   }
+
+  return Object.assign(Object.create(sdk), hooks)
 }
 
 // struct's makeRunner(testfile, client) signature, backed by omni.

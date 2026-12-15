@@ -361,6 +361,7 @@ sub fixjsonval {
 # The JSON form of an error: always at least {name,message}.
 sub errify {
     my ($err) = @_;
+    return { name => 'Error', %$err } if ismap($err);
     my $name = blessed($err) ? ref($err) : 'Error';
     return { name => $name, message => errmessage($err) };
 }
@@ -383,6 +384,8 @@ sub errbase {
 # port where `err` could not pin such a message.
 sub errmessage {
     my ($err) = @_;
+    return $err->{message}
+      if ismap($err) && defined $err->{message} && !ref( $err->{message} );
     my $msg = "$err";
     $msg =~ s/ at \S+ line \d+\.?\n?$//;
     $msg =~ s/\n$//;
@@ -495,7 +498,8 @@ sub handleerror {
 # Check that every leaf of `check` is present, and matches, in `base`.
 sub match {
     my ( $flags, $index, $entry, $check, $base ) = @_;
-    my $cbase = clone($base);
+    # Read the base directly: a clone recurses forever on a cyclic base.
+    my $cbase = $base;
 
     my $apply = sub {
         my ( $_key, $val, $_parent, $path ) = @_;

@@ -5,7 +5,7 @@ build:
 	kotlinc src/*.kt test/*.kt -include-runtime -d build/omnitest.jar
 
 test: build
-	java -jar build/omnitest.jar
+	java -Xmx1g -jar build/omnitest.jar
 
 clean:
 	rm -rf build

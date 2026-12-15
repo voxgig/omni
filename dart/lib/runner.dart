@@ -200,6 +200,9 @@ Map<String, dynamic> errify(dynamic err) {
   if (err is OmniError) {
     return {'name': 'OmniError', 'message': err.message};
   }
+  if (err is Map) {
+    return {'name': 'Error', ...err.map((key, val) => MapEntry('$key', val))};
+  }
   return {'name': err.runtimeType.toString(), 'message': errmessage(err)};
 }
 
@@ -209,6 +212,9 @@ String errmessage(dynamic err) {
   }
   if (err is ArgumentError) {
     return '${err.message}';
+  }
+  if (err is Map && err['message'] is String) {
+    return err['message'] as String;
   }
   if (err is Exception) {
     final text = err.toString();

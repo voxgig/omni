@@ -619,6 +619,36 @@ let extsuite () =
         {|^omni: fib: 2 of 3 entries failed\n.*fib\[0\]: result mismatch.*fib\[2\]: result mismatch|};
       refuses (fun () -> pack.runset (pack.set "g") (Some fibsub)) {|^omni: fib\[0\]: result mismatch|})
 
+(* Live-object safety: a recursive value definition builds a cyclic [json],
+   which no JSON spec can carry, so it is pinned here. A parent reaches a
+   child, and the child reaches the parent again. *)
+let cyclic () =
+  let rec ctx = JMap [ ("client", client); ("opname", Str "load") ]
+  and client = JMap [ ("name", Str "client"); ("rootctx", ctx) ] in
+  ctx
+
+let contains text part =
+  let n = String.length part in
+  let rec at i = i + n <= String.length text && (String.sub text i n = part || at (i + 1)) in
+  at 0
+
+let livesuite () =
+  testcase "live match reads a cyclic base" (fun () ->
+      matchcheck "live" 0 (JMap []) (JMap [ ("opname", Str "load") ]) (cyclic ()) []);
+  testcase "live match still fails a mismatch on a cyclic base" (fun () ->
+      (match matchcheck "live" 0 (JMap []) (JMap [ ("opname", Str "save") ]) (cyclic ()) [] with
+      | () -> failwith "omni: a mismatch passed"
+      | exception Omni_error _ -> ()));
+  testcase "live jsonstr renders a cycle" (fun () ->
+      let out = jsonstr (cyclic ()) in
+      if not (contains out "[Circular]" && contains out "\"opname\":\"load\"") then failwith out);
+  testcase "live jsonstr renders a shared value in full" (fun () ->
+      let shared = JMap [ ("a", Num 1.0) ] in
+      let pair = jsonstr (JMap [ ("x", shared); ("y", shared) ]) in
+      let list = jsonstr (JList [ shared; shared ]) in
+      if pair <> "{\"x\":{\"a\":1},\"y\":{\"a\":1}}" then failwith pair;
+      if list <> "[{\"a\":1},{\"a\":1}]" then failwith list)
+
 let () =
   if Array.length Sys.argv > 1 then only := Some Sys.argv.(1);
 
@@ -676,6 +706,7 @@ let () =
       pack.runset (pack.set "g") (Some fibsub));
 
   extsuite ();
+  livesuite ();
 
   Printf.printf "\n%d passed, %d failed\n" !passcount !failcount;
 

@@ -756,6 +756,14 @@ namespace Voxgig.Omni
                 out_["name"] = exception.GetType().Name;
                 out_["message"] = exception.Message;
             }
+            else if (err is IDictionary<string, object> map)
+            {
+                out_["name"] = "Error";
+                foreach (var pair in map)
+                {
+                    out_[pair.Key] = pair.Value;
+                }
+            }
             else
             {
                 out_["name"] = "Error";
