@@ -213,6 +213,14 @@ end
 
 --- The JSON form of an error: always at least {name,message}.
 function M.errify(err)
+  if 'table' == type(err) and not M.isomnierror(err)
+    and (u.ismap(err) or nil == getmetatable(err)) then
+    local out = u.map({ name = 'Error' })
+    for key, val in pairs(err) do
+      rawset(out, key, val)
+    end
+    return out
+  end
   return u.map({ name = 'Error', message = M.errmessage(err) })
 end
 
