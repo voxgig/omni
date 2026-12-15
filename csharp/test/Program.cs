@@ -423,6 +423,7 @@ internal static partial class Program
         TestCase("deepequal: two distinct NaNs are structurally equal", NanEquality);
 
         ExtSuite();
+        LiveSuite();
 
         Console.WriteLine("\n" + passcount + " passed, " + failcount + " failed");
 

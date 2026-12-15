@@ -251,7 +251,12 @@ namespace Voxgig.Omni
         }
 
         /// <summary>Compact JSON text with map keys sorted, identical in every port.</summary>
-        public static string JsonStr(object val)
+        public static string JsonStr(object val) =>
+            JsonStr(val, new HashSet<object>(ReferenceEqualityComparer.Instance));
+
+        // `seen` holds the ancestors of `val` by reference, so a cycle renders
+        // as "[Circular]" while a value shared by two siblings renders in full.
+        private static string JsonStr(object val, HashSet<object> seen)
         {
             if (IsAbsent(val))
             {
@@ -278,16 +283,28 @@ namespace Voxgig.Omni
                 return NumStr(ToNum(val));
             }
 
-            if (val is IList<object> list)
+            if (val is IList<object> || val is IDictionary<string, object>)
             {
-                return "[" + string.Join(",", list.Select(JsonStr)) + "]";
-            }
+                if (!seen.Add(val))
+                {
+                    return Quote("[Circular]");
+                }
 
-            if (val is IDictionary<string, object> map)
-            {
-                var keys = map.Keys.ToList();
-                keys.Sort(StringComparer.Ordinal);
-                return "{" + string.Join(",", keys.Select(key => Quote(key) + ":" + JsonStr(map[key]))) + "}";
+                string out_;
+                if (val is IList<object> list)
+                {
+                    out_ = "[" + string.Join(",", list.Select(entry => JsonStr(entry, seen))) + "]";
+                }
+                else
+                {
+                    var map = (IDictionary<string, object>)val;
+                    var keys = map.Keys.ToList();
+                    keys.Sort(StringComparer.Ordinal);
+                    out_ = "{" + string.Join(",", keys.Select(key => Quote(key) + ":" + JsonStr(map[key], seen))) + "}";
+                }
+
+                seen.Remove(val);
+                return out_;
             }
 
             return Quote(val.ToString());
