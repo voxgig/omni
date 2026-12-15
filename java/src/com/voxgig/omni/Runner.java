@@ -720,11 +720,15 @@ public final class Runner {
   }
 
   /** The JSON form of an error: always at least {name,message}. */
+  @SuppressWarnings("unchecked")
   public static Map<String, Object> errify(Object err) {
     Map<String, Object> out = new LinkedHashMap<>();
     if (err instanceof Throwable) {
       out.put("name", err.getClass().getSimpleName());
       out.put("message", errmessage((Throwable) err));
+    } else if (Util.ismap(err)) {
+      out.put("name", "Error");
+      out.putAll((Map<String, Object>) err);
     } else {
       out.put("name", "Error");
       out.put("message", String.valueOf(err));
@@ -876,7 +880,8 @@ public final class Runner {
   public static void match(
       Map<String, Object> flags, int index, Map<String, Object> entry, Object check, Object base) {
 
-    Object cbase = Util.clone(base);
+    // Read the base directly: a clone recurses forever on a cyclic base.
+    Object cbase = base;
 
     Util.walk(
         Util.clone(check),
