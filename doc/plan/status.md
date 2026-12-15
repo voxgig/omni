@@ -11,7 +11,11 @@ goes stale — a wrong status file is worse than none.
 
 ## In flight
 
-**Nothing open in omni.** Every omni PR through #80 is merged. (No `main`
+**Unreleased: register 4.19 and 4.20.** voxgig/omni#57
+ports the live-object fixes to every port where they apply, and
+voxgig/omni#56 makes the struct compat provider delegate to its SDK; both
+change shipped code, and neither is in a release yet. Every omni PR through
+#80 is merged. (No `main`
 hash here on purpose: this file is the starting point for the next session, and
 a tip recorded in the same commit that moves the tip is false the moment it
 merges.)
