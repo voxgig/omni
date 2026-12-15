@@ -97,18 +97,28 @@ let quote value =
   Buffer.add_char buf '"';
   Buffer.contents buf
 
-(* Compact JSON text with map keys sorted, identical in every port. *)
-let rec jsonstr value =
-  match value with
-  | Absent -> "undefined"
-  | Null -> "null"
-  | Bool flag -> if flag then "true" else "false"
-  | Num entry -> numstr entry
-  | Str text -> quote text
-  | JList entries -> "[" ^ String.concat "," (List.map jsonstr entries) ^ "]"
-  | JMap entries ->
-    let sorted = List.sort (fun (a, _) (b, _) -> compare a b) entries in
-    "{" ^ String.concat "," (List.map (fun (key, e) -> quote key ^ ":" ^ jsonstr e) sorted) ^ "}"
+(* Compact JSON text with map keys sorted, identical in every port.
+
+   A recursive value definition can build a cyclic [json], so [seen] holds
+   the ancestors by physical identity: a cycle renders as "[Circular]",
+   while a value shared by two siblings renders in full. *)
+let jsonstr value =
+  let rec render seen value =
+    match value with
+    | Absent -> "undefined"
+    | Null -> "null"
+    | Bool flag -> if flag then "true" else "false"
+    | Num entry -> numstr entry
+    | Str text -> quote text
+    | (JList _ | JMap _) when List.memq value seen -> quote "[Circular]"
+    | JList entries -> "[" ^ String.concat "," (List.map (render (value :: seen)) entries) ^ "]"
+    | JMap entries ->
+      let sorted = List.sort (fun (a, _) (b, _) -> compare a b) entries in
+      "{"
+      ^ String.concat "," (List.map (fun (key, e) -> quote key ^ ":" ^ render (value :: seen) e) sorted)
+      ^ "}"
+  in
+  render [] value
 
 (* Strings verbatim, everything else as compact JSON. *)
 let stringify value = match value with Str text -> text | other -> jsonstr other
