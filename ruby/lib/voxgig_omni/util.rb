@@ -165,17 +165,29 @@ module VoxgigOmni
     end
 
     # Compact JSON text with map keys sorted, identical in every port.
-    def jsonstr(val)
+    # `seen` holds the ancestors of `val` only, so a cycle renders as
+    # "[Circular]" while a value shared by two siblings renders in full.
+    def jsonstr(val, seen = nil)
       return 'undefined' if val.equal?(ABSENT)
       return 'null' if val.nil?
       return val ? 'true' : 'false' if val.is_a?(TrueClass) || val.is_a?(FalseClass)
       return quote(val) if val.is_a?(String)
       return numstr(val) if isnum(val)
-      return '[' + val.map { |entry| jsonstr(entry) }.join(',') + ']' if islist(val)
 
-      if ismap(val)
-        keys = val.keys.map(&:to_s).sort
-        return '{' + keys.map { |key| quote(key) + ':' + jsonstr(val[key]) }.join(',') + '}'
+      if islist(val) || ismap(val)
+        seen ||= {}.compare_by_identity
+        return quote('[Circular]') if seen.key?(val)
+
+        seen[val] = true
+        out =
+          if islist(val)
+            '[' + val.map { |entry| jsonstr(entry, seen) }.join(',') + ']'
+          else
+            keys = val.keys.map(&:to_s).sort
+            '{' + keys.map { |key| quote(key) + ':' + jsonstr(val[key], seen) }.join(',') + '}'
+          end
+        seen.delete(val)
+        return out
       end
 
       return '[Function]' if val.is_a?(Proc) || val.is_a?(Method)
