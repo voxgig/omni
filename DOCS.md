@@ -821,7 +821,7 @@ keeps working.
 The provider is built by prototype delegation over the SDK instance
 (`Object.assign(Object.create(sdk), hooks)`), so every SDK member reads
 through it: a subject that reaches `ctx.client.options()` or a field such
-as `ctx.client._mode` sees the SDK's own. A `DEF.client` entry's provider is
+as `ctx.client._mode` gets the one the SDK holds. A `DEF.client` entry's provider is
 built the same way over the instance `tester()` returns. The hooks the shim
 sets — `subject`, `client`, `contextify`, `inject`, `utility`, `tester` and
 `sdk` — take precedence over SDK members of the same name, and an omni hook
@@ -829,8 +829,8 @@ the shim does not set, such as `errify`, is read from the SDK when it has
 one.
 
 Delegation forwards reads, not writes. An assignment through the provider,
-such as `client._features = ...`, sets a property on the provider and the
-SDK never sees it, and an SDK method called through the provider runs with
+such as `client._features = ...`, sets a property on the provider and leaves
+the SDK unchanged, and an SDK method called through the provider runs with
 the provider as `this`, so a method that assigns to `this` writes to the
 provider too. The `sdk` member is the instance itself: write through
 `client.sdk` when the SDK must see the change.
@@ -944,7 +944,7 @@ deliberate, documented limitation, not a bug to be fixed by diverging.
 | PHP | An array is a value, not an object, and a PHP reference shows its target only while a second name holds it, so `jsonstr` has no cycle guard: an array that reaches itself through a reference exhausts memory rather than rendering `"[Circular]"`. `match` reads its base directly and `errify` keeps an error-shaped array, as canonical. |
 | Haskell | A value tied in a knot (`let ctx = JMap [("self", ctx)]`) is cyclic, but pure code cannot tell it from an infinite tree, so `jsonstr` renders it without end. A spec value is never built that way. |
 | Rust, C++, Swift, Scala, Clojure, Elixir, Lean | A value owns its children or is immutable, so it cannot reach itself: `jsonstr` carries no cycle guard because no cycle can arise. In Rust, C++, Zig, OCaml, Haskell, Lean and C, `errify` receives a message ([4](#4-the-provider)), and in Swift, Scala and Kotlin a subject can throw only an error type, so an error-shaped map never reaches it there. |
-| C, Zig, OCaml | `jsonstr` tells ancestors apart by address: the node pointer in C, the address of the storage a copied array or object header shares in Zig, and physical equality in OCaml, where a recursive value definition builds the cycle. |
+| C, Zig, OCaml | `jsonstr` distinguishes ancestors by address: the node pointer in C, the address of the storage a copied array or object header shares in Zig, and physical equality in OCaml, where a recursive value definition builds the cycle. |
 | boru | One `none` plays both JSON null and "no value", so under `null: false` an entry with no `out` is satisfied by a null result as well as by no result - canonical `deepequal` holds those apart (*"undefined and null are distinct"*) and reports a mismatch for the first. Under `null: true` the question does not arise: both sides become `__NULL__` first. The regex engine behind `mini re` is RE2, so a `/.../` match leaf using a backreference or lookaround cannot behave as it does in TypeScript; the common subset - literals, classes, groups, alternation, `* + ? {m,n}`, `\d \w \s`, anchors - is what is available, as in Rust and C. |
 
 Everything else - entry semantics, sentinels, match rules, flag behaviour,
