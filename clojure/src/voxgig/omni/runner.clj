@@ -109,10 +109,15 @@
 
 ;; The JSON form of an error: always at least {name,message}.
 (defn errmessage [err]
-  (or (ex-message err) (.getSimpleName (class err))))
+  (cond
+    (instance? Throwable err) (or (ex-message err) (.getSimpleName (class err)))
+    (and (u/ismap err) (string? (get err "message"))) (get err "message")
+    :else (u/stringify err)))
 
 (defn errify [err]
-  (array-map "name" (.getSimpleName (class err)) "message" (errmessage err)))
+  (if (u/ismap err)
+    (merge (array-map "name" "Error") err)
+    (array-map "name" (.getSimpleName (class err)) "message" (errmessage err))))
 
 ;; The error base a `match.err` sees: the provider's own, when it has one.
 ;;

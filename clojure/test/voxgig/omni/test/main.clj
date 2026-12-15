@@ -13,6 +13,7 @@
             [voxgig.omni.runner :as runner]
             [voxgig.omni.test.ext :as ext]
             [voxgig.omni.test.fib :as fib]
+            [voxgig.omni.test.live :as live]
             [voxgig.omni.util :as u])
   (:import [java.io File])
   (:gen-class))
@@ -299,6 +300,9 @@
     (testcase "deepequal: NaN equals NaN, plain and nested" checknan)
 
     (doseq [[name body] (ext/cases specfile)]
+      (testcase name body))
+
+    (doseq [[name body] (live/cases)]
       (testcase name body))
 
     (println (str "\n" @PASSCOUNT " passed, " @FAILCOUNT " failed"))
