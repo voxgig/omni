@@ -19,15 +19,17 @@ for try in tr_TR.UTF-8 de_DE.UTF-8 fr_FR.UTF-8; do
 done
 
 if [ -z "$name" ]; then
-  LOCPATH=$(mktemp -d)
-  trap 'rm -rf "$LOCPATH"' EXIT
-  export LOCPATH
-  said=$(localedef -i tr_TR -f UTF-8 "$LOCPATH/tr_TR.UTF-8" 2>&1) || true
-  if ! comma tr_TR.UTF-8; then
-    echo "skip - with a decimal comma: the system has no such locale, and building one failed: $said"
+  name=tr_TR.UTF-8
+  built=$(mktemp -d)
+  trap 'rm -rf "$built"' EXIT
+  # localedef exits 1 when it has only warned, so the files it wrote decide.
+  said=$(env -u LOCPATH localedef -i tr_TR -f UTF-8 "$built/$name" 2>&1) || said="$said (exit $?)"
+  if [ ! -f "$built/$name/LC_NUMERIC" ]; then
+    echo "skip - with a decimal comma: the system has no such locale, and localedef built none: ${said:-it said nothing}"
     exit 0
   fi
-  name=tr_TR.UTF-8
+  export LOCPATH=$built
+  comma "$name" || echo "note - locale does not report it: $(LC_ALL=$name locale decimal_point 2>&1 | tr '\n' ' ')"
 fi
 
 echo "======== again, in $name ========"
