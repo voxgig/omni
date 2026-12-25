@@ -5,6 +5,7 @@
  * borrowing one or using the system under test.
  */
 
+#include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -288,6 +289,99 @@ static void buf_addchar(omni_buf *buf, char ch) {
 
 /* ---- number and string rendering ----------------------------------- */
 
+/* mant * 10^scale as strtod reads it. The text has no decimal point, so the
+ * locale has no say in it. */
+static double num_read(unsigned long long mant, int scale) {
+  char text[48];
+  snprintf(text, sizeof(text), "%llue%d", mant, scale);
+  return strtod(text, NULL);
+}
+
+/* The fewest digits that read back as val, laid out as JavaScript's String(val)
+ * lays them out, with '.' for the point whatever the locale. */
+static void num_shortest(char *out, size_t size, double val) {
+  double mag = fabs(val);
+  char text[48];
+  char digits[24];
+  unsigned long long mant = 0;
+  const char *at;
+  int scale = 0;
+  int ndigits;
+  int prec;
+  int point;
+  int len = 0;
+  int index;
+
+  for (prec = 0; prec < 17; prec++) {
+    double read;
+
+    snprintf(text, sizeof(text), "%.*e", prec, mag);
+    mant = 0;
+    for (at = text; 'e' != *at; at++) {
+      if ('0' <= *at && '9' >= *at) {
+        mant = mant * 10 + (unsigned long long)(*at - '0');
+      }
+    }
+    scale = atoi(at + 1) - prec;
+
+    read = num_read(mant, scale);
+    if (read == mag) {
+      break;
+    }
+    /* The nearest text of this length is not always one that reads back: the
+     * doubles below a power of two lie closer than those above it, so the
+     * text one step the other way may, where the nearest does not. */
+    if (num_read(read < mag ? mant + 1 : mant - 1, scale) == mag) {
+      mant = read < mag ? mant + 1 : mant - 1;
+      break;
+    }
+  }
+
+  ndigits = snprintf(digits, sizeof(digits), "%llu", mant);
+  point = scale + ndigits;
+  while (1 < ndigits && '0' == digits[ndigits - 1]) {
+    ndigits--;
+  }
+
+  if (val < 0) {
+    out[len++] = '-';
+  }
+
+  if (ndigits <= point && 21 >= point) {
+    for (index = 0; index < point; index++) {
+      out[len++] = index < ndigits ? digits[index] : '0';
+    }
+  } else if (0 < point && 21 >= point) {
+    for (index = 0; index < ndigits; index++) {
+      if (index == point) {
+        out[len++] = '.';
+      }
+      out[len++] = digits[index];
+    }
+  } else if (-6 < point && 0 >= point) {
+    out[len++] = '0';
+    out[len++] = '.';
+    for (index = point; index < 0; index++) {
+      out[len++] = '0';
+    }
+    for (index = 0; index < ndigits; index++) {
+      out[len++] = digits[index];
+    }
+  } else {
+    out[len++] = digits[0];
+    if (1 < ndigits) {
+      out[len++] = '.';
+      for (index = 1; index < ndigits; index++) {
+        out[len++] = digits[index];
+      }
+    }
+    len += snprintf(out + len, size - (size_t)len, "e%c%d", 1 > point ? '-' : '+',
+                    abs(point - 1));
+  }
+
+  out[len] = '\0';
+}
+
 char *omni_numstr(omni_pool *pool, double val) {
   char text[64];
 
@@ -304,7 +398,7 @@ char *omni_numstr(omni_pool *pool, double val) {
     return omni_pool_strdup(pool, text);
   }
 
-  snprintf(text, sizeof(text), "%.17g", val);
+  num_shortest(text, sizeof(text), val);
   return omni_pool_strdup(pool, text);
 }
 
@@ -724,6 +818,9 @@ static int parse_word(omni_parser *parser, const char *word) {
 static omni_json *parse_num(omni_parser *parser) {
   size_t start = parser->pos;
   char text[64];
+  char local[80];
+  const char *point;
+  const char *dot;
   char *end;
   size_t len;
   double val;
@@ -752,12 +849,25 @@ static omni_json *parse_num(omni_parser *parser) {
   memcpy(text, parser->text + start, len);
   text[len] = '\0';
 
+  /* strtod reads the decimal point of the process's locale, and JSON's is
+   * always '.', so strtod is handed the locale's own in its place. */
+  point = localeconv()->decimal_point;
+  dot = strchr(text, '.');
+  if (NULL == dot || NULL == point || '\0' == point[0] || sizeof(local) <= len + strlen(point)) {
+    strcpy(local, text);
+  } else {
+    size_t head = (size_t)(dot - text);
+    memcpy(local, text, head);
+    strcpy(local + head, point);
+    strcat(local, dot + 1);
+  }
+
   /* The number must consume exactly the scanned run: `1-2` scans as one
    * token, strtod stops at the `-`, and the remainder is garbage, not a
    * number. Silently keeping the prefix would accept malformed JSON. */
   end = NULL;
-  val = strtod(text, &end);
-  if (end != text + len) {
+  val = strtod(local, &end);
+  if (end != local + strlen(local)) {
     parse_error(parser, "bad number");
     return NULL;
   }

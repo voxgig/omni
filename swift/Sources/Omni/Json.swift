@@ -144,8 +144,11 @@ public indirect enum Json {
 
   // ---- parsing ----
 
+  // The text is read by Unicode scalar. A Character is a whole grapheme, so
+  // CR LF, or a quote followed by a combining mark, is one, and is none of the
+  // characters a reader looks for.
   public static func parse(_ text: String) throws -> Json {
-    var chars = Array(text)
+    var chars = Array(text.unicodeScalars)
     var pos = 0
 
     skipws(chars, &pos)
@@ -166,7 +169,7 @@ public indirect enum Json {
     return try parse(text)
   }
 
-  private static func skipws(_ chars: [Character], _ pos: inout Int) {
+  private static func skipws(_ chars: [Unicode.Scalar], _ pos: inout Int) {
     while pos < chars.count {
       let ch = chars[pos]
       if " " == ch || "\t" == ch || "\n" == ch || "\r" == ch {
@@ -177,7 +180,7 @@ public indirect enum Json {
     }
   }
 
-  private static func parseval(_ chars: inout [Character], _ pos: inout Int) throws -> Json {
+  private static func parseval(_ chars: inout [Unicode.Scalar], _ pos: inout Int) throws -> Json {
     guard pos < chars.count else {
       throw OmniError("omni: unexpected end of JSON")
     }
@@ -199,8 +202,8 @@ public indirect enum Json {
     }
   }
 
-  private static func parseword(_ chars: [Character], _ pos: inout Int, _ word: String) throws {
-    for expect in word {
+  private static func parseword(_ chars: [Unicode.Scalar], _ pos: inout Int, _ word: String) throws {
+    for expect in word.unicodeScalars {
       guard pos < chars.count, chars[pos] == expect else {
         throw OmniError("omni: bad JSON literal at \(pos)")
       }
@@ -208,7 +211,7 @@ public indirect enum Json {
     }
   }
 
-  private static func parsemap(_ chars: inout [Character], _ pos: inout Int) throws -> Json {
+  private static func parsemap(_ chars: inout [Unicode.Scalar], _ pos: inout Int) throws -> Json {
     var out: [(String, Json)] = []
     pos += 1  // {
 
@@ -252,7 +255,7 @@ public indirect enum Json {
     }
   }
 
-  private static func parselist(_ chars: inout [Character], _ pos: inout Int) throws -> Json {
+  private static func parselist(_ chars: inout [Unicode.Scalar], _ pos: inout Int) throws -> Json {
     var out: [Json] = []
     pos += 1  // [
 
@@ -282,20 +285,24 @@ public indirect enum Json {
     }
   }
 
-  private static func parsestr(_ chars: inout [Character], _ pos: inout Int) throws -> String {
+  private static func parsestr(_ chars: inout [Unicode.Scalar], _ pos: inout Int) throws -> String {
     guard pos < chars.count, "\"" == chars[pos] else {
       throw OmniError("omni: expected string at \(pos)")
     }
     pos += 1
 
-    var out = ""
+    var out = String.UnicodeScalarView()
 
     while pos < chars.count {
       let ch = chars[pos]
       pos += 1
 
       if "\"" == ch {
-        return out
+        return String(out)
+      }
+
+      if ch.value < 0x20 {
+        throw OmniError("omni: bad JSON control character at \(pos - 1)")
       }
 
       if "\\" != ch {
@@ -333,7 +340,7 @@ public indirect enum Json {
         guard let scalar = Unicode.Scalar(code) else {
           throw OmniError(loneSurrogate)
         }
-        out.append(Character(scalar))
+        out.append(scalar)
       default:
         throw OmniError("omni: bad JSON escape at \(pos)")
       }
@@ -344,22 +351,69 @@ public indirect enum Json {
 
   private static let loneSurrogate = "omni: bad JSON unicode escape (lone surrogate)"
 
-  private static func parsehex4(_ chars: [Character], _ pos: inout Int) throws -> UInt32 {
+  private static func parsehex4(_ chars: [Unicode.Scalar], _ pos: inout Int) throws -> UInt32 {
     guard pos + 4 <= chars.count else {
       throw OmniError("omni: bad JSON unicode escape")
     }
     var code: UInt32 = 0
     for ch in chars[pos..<(pos + 4)] {
-      guard ch.isASCII, let digit = ch.hexDigitValue else {
-        throw OmniError("omni: bad JSON unicode escape")
+      let digit: UInt32
+      switch ch.value {
+      case 0x30...0x39: digit = ch.value - 0x30
+      case 0x41...0x46: digit = ch.value - 0x41 + 10
+      case 0x61...0x66: digit = ch.value - 0x61 + 10
+      default: throw OmniError("omni: bad JSON unicode escape")
       }
-      code = code * 16 + UInt32(digit)
+      code = code * 16 + digit
     }
     pos += 4
     return code
   }
 
-  private static func parsenum(_ chars: [Character], _ pos: inout Int) throws -> Json {
+  private static func isdigit(_ ch: Unicode.Scalar) -> Bool {
+    return 0x30 <= ch.value && 0x39 >= ch.value
+  }
+
+  // JSON's grammar: -? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?
+  private static func isjsonnumber(_ span: ArraySlice<Unicode.Scalar>) -> Bool {
+    var at = span.startIndex
+    let end = span.endIndex
+
+    func digits() -> Int {
+      let from = at
+      while at < end, isdigit(span[at]) {
+        at += 1
+      }
+      return at - from
+    }
+
+    if at < end, "-" == span[at] {
+      at += 1
+    }
+    let leadzero = at < end && "0" == span[at]
+    let whole = digits()
+    if 0 == whole || (leadzero && 1 < whole) {
+      return false
+    }
+    if at < end, "." == span[at] {
+      at += 1
+      if 0 == digits() {
+        return false
+      }
+    }
+    if at < end, "e" == span[at] || "E" == span[at] {
+      at += 1
+      if at < end, "-" == span[at] || "+" == span[at] {
+        at += 1
+      }
+      if 0 == digits() {
+        return false
+      }
+    }
+    return at == end
+  }
+
+  private static func parsenum(_ chars: [Unicode.Scalar], _ pos: inout Int) throws -> Json {
     let start = pos
 
     if pos < chars.count, "-" == chars[pos] || "+" == chars[pos] {
@@ -368,15 +422,15 @@ public indirect enum Json {
 
     while pos < chars.count {
       let ch = chars[pos]
-      if ch.isNumber || "." == ch || "e" == ch || "E" == ch || "-" == ch || "+" == ch {
+      if isdigit(ch) || "." == ch || "e" == ch || "E" == ch || "-" == ch || "+" == ch {
         pos += 1
       } else {
         break
       }
     }
 
-    let span = String(chars[start..<pos])
-    guard let val = Double(span) else {
+    let span = String(String.UnicodeScalarView(chars[start..<pos]))
+    guard isjsonnumber(chars[start..<pos]), let val = Double(span) else {
       throw OmniError("omni: bad JSON number [\(span)] at \(start)")
     }
 

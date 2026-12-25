@@ -4,7 +4,6 @@
  * (typescript/src/Runner.ts). Behaviour must match, case for case.
  */
 
-#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -445,6 +444,9 @@ static omni_json *omni_errify(omni_pool *pool, const char *message) {
 
 /* ---- matching ------------------------------------------------------ */
 
+/* ASCII's lower case: tolower follows the locale, and in Turkish leaves 'I' as it is. */
+static int omni_lowerascii(char ch) { return ('A' <= ch && 'Z' >= ch) ? ch + ('a' - 'A') : ch; }
+
 static int omni_strcasefind(const char *haystack, const char *needle) {
   size_t hlen = strlen(haystack);
   size_t nlen = strlen(needle);
@@ -460,8 +462,8 @@ static int omni_strcasefind(const char *haystack, const char *needle) {
 
   for (at = 0; at + nlen <= hlen; at++) {
     for (index = 0; index < nlen; index++) {
-      int a = tolower((unsigned char)haystack[at + index]);
-      int b = tolower((unsigned char)needle[index]);
+      int a = omni_lowerascii(haystack[at + index]);
+      int b = omni_lowerascii(needle[index]);
       if (a != b) {
         break;
       }

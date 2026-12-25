@@ -38,6 +38,10 @@ A subject is `([Json]) throws -> Json`.
 - The port carries its own `Json` enum and parser rather than using
   `JSONSerialization`, whose `NSNumber` bridge does not keep booleans and
   numbers distinct on every platform.
+- The parser reads its text by Unicode scalar, so CR LF line ends and a
+  string that begins with a combining mark read as JSON reads them. It
+  takes JSON's grammar for a number, and refuses a raw control character
+  in a string.
 - `NSRegularExpression` (Foundation) provides `/pattern/` matching.
 - `Json.absent` is a case of the value model, so "absent" and "null" are
   distinct by construction.

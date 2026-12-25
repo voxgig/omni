@@ -48,3 +48,8 @@ failure by throwing - `what()` is the message an `err` expectation matches.
   `jsonstr` sorts keys for messages.
 - `Json::Type::Absent` is a variant of the value model, so "absent" and
   "null" are distinct by construction.
+- A number is read and written with `.`, in the fewest digits that read
+  back, whatever the process's locale, and a text `err` expectation
+  ignores the case of ASCII letters only. `make test` runs the suite a
+  second time in a locale with a decimal comma, which
+  `tools/comma_locale.sh` builds where the system has none.
