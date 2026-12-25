@@ -23,13 +23,14 @@ if [ -z "$name" ]; then
   built=$(mktemp -d)
   trap 'rm -rf "$built"' EXIT
   # localedef exits 1 when it has only warned, so the files it wrote decide.
+  # The locale program is not asked about them: it has failed to load a
+  # locale that the command's own process then loaded.
   said=$(env -u LOCPATH localedef -i tr_TR -f UTF-8 "$built/$name" 2>&1) || said="$said (exit $?)"
   if [ ! -f "$built/$name/LC_NUMERIC" ]; then
     echo "skip - with a decimal comma: the system has no such locale, and localedef built none: ${said:-it said nothing}"
     exit 0
   fi
   export LOCPATH=$built
-  comma "$name" || echo "note - locale does not report it: $(LC_ALL=$name locale decimal_point 2>&1 | tr '\n' ' ')"
 fi
 
 echo "======== again, in $name ========"
