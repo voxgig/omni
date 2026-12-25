@@ -293,13 +293,13 @@ static void buf_addchar(omni_buf *buf, char ch) {
  * locale has no say in it. */
 static double num_read(unsigned long long mant, int scale) {
   char text[48];
-  sprintf(text, "%llue%d", mant, scale);
+  snprintf(text, sizeof(text), "%llue%d", mant, scale);
   return strtod(text, NULL);
 }
 
 /* The fewest digits that read back as val, laid out as JavaScript's String(val)
  * lays them out, with '.' for the point whatever the locale. */
-static void num_shortest(char *out, double val) {
+static void num_shortest(char *out, size_t size, double val) {
   double mag = fabs(val);
   char text[48];
   char digits[24];
@@ -337,7 +337,7 @@ static void num_shortest(char *out, double val) {
     }
   }
 
-  ndigits = sprintf(digits, "%llu", mant);
+  ndigits = snprintf(digits, sizeof(digits), "%llu", mant);
   point = scale + ndigits;
   while (1 < ndigits && '0' == digits[ndigits - 1]) {
     ndigits--;
@@ -375,7 +375,8 @@ static void num_shortest(char *out, double val) {
         out[len++] = digits[index];
       }
     }
-    len += sprintf(out + len, "e%c%d", 1 > point ? '-' : '+', abs(point - 1));
+    len += snprintf(out + len, size - (size_t)len, "e%c%d", 1 > point ? '-' : '+',
+                    abs(point - 1));
   }
 
   out[len] = '\0';
@@ -397,7 +398,7 @@ char *omni_numstr(omni_pool *pool, double val) {
     return omni_pool_strdup(pool, text);
   }
 
-  num_shortest(text, val);
+  num_shortest(text, sizeof(text), val);
   return omni_pool_strdup(pool, text);
 }
 
