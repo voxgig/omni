@@ -8,8 +8,10 @@
 #define VOXGIG_OMNI_JSON_HPP
 
 #include <algorithm>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <initializer_list>
 #include <sstream>
@@ -418,8 +420,8 @@ class Json {
 
     while (pos < text.size()) {
       char ch = text[pos];
-      if (std::isdigit(static_cast<unsigned char>(ch)) || '.' == ch || 'e' == ch || 'E' == ch ||
-          '-' == ch || '+' == ch) {
+      if (('0' <= ch && '9' >= ch) || '.' == ch || 'e' == ch || 'E' == ch || '-' == ch ||
+          '+' == ch) {
         pos++;
       } else {
         break;
@@ -427,12 +429,26 @@ class Json {
     }
 
     std::string span = text.substr(start, pos - start);
-    try {
-      return Json::num(std::stod(span));
-    } catch (const std::exception&) {
+
+    // strtod reads the decimal point of the process's locale, and JSON's is
+    // always '.', so strtod is handed the locale's own in its place.
+    std::string local = span;
+    const char* point = std::localeconv()->decimal_point;
+    size_t dot = local.find('.');
+    if (std::string::npos != dot && nullptr != point && '\0' != point[0]) {
+      local.replace(dot, 1, point);
+    }
+
+    // The number must be the whole of the scanned run: `1-2` scans as one
+    // token, and strtod stops at the `-`.
+    char* end = nullptr;
+    double val = std::strtod(local.c_str(), &end);
+    if (local.empty() || end != local.c_str() + local.size()) {
       throw std::runtime_error("omni: bad JSON number [" + span + "] at " +
                                std::to_string(start));
     }
+
+    return Json::num(val);
   }
 };
 

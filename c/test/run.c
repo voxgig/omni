@@ -10,6 +10,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -927,6 +928,86 @@ static void unicodeescapes(void) {
   }
 }
 
+static const char *said(const char *a, const char *b, const char *c, const char *d) {
+  static char text[512];
+  snprintf(text, sizeof(text), "%s%s%s%s", a, b, c, d);
+  return text;
+}
+
+/* A number is read and written as JSON spells it, whatever decimal point the
+ * process's locale has. tools/comma_locale.sh names the one it set in
+ * OMNI_DECIMAL_POINT, so a locale that did not load is a failure here. */
+static void numbertext(void) {
+  const char *pointlabel = "locale: the decimal point is the one this run asks for";
+  const char *writelabel = "numstr: a number's text is JavaScript's, in any locale";
+  const char *readlabel = "parse: a number is read with '.', in any locale";
+  static const struct {
+    double val;
+    const char *text;
+  } cases[] = {
+      {0.1, "0.1"},
+      {1.5, "1.5"},
+      {-2.25, "-2.25"},
+      {0.1 + 0.2, "0.30000000000000004"},
+      {123456.789, "123456.789"},
+      {0.000001, "0.000001"},
+      {1e-7, "1e-7"},
+      {1.5e-10, "1.5e-10"},
+      {1e21, "1e+21"},
+      {123456789012345680000.0, "123456789012345680000"},
+      {9007199254740993.0, "9007199254740992"},
+      {5e-324, "5e-324"},
+      {1.7976931348623157e308, "1.7976931348623157e+308"},
+      {7.120236347223045e-307, "7.120236347223045e-307"},
+      {5.0, "5"},
+      {-0.0, "0"},
+  };
+  static const char *refused[] = {"[1-2]", "[1.2.3]", "[1e]", "[--1]"};
+  const char *want = getenv("OMNI_DECIMAL_POINT");
+  const char *bad = NULL;
+  size_t index;
+
+  if (NULL != want && wanted(pointlabel)) {
+    const char *have = localeconv()->decimal_point;
+    report(pointlabel, 0 != strcmp(want, have), said("omni: the locale's is ", have, "", ""));
+  }
+
+  if (wanted(writelabel)) {
+    for (index = 0; NULL == bad && index < sizeof(cases) / sizeof(cases[0]); index++) {
+      const char *got = omni_numstr(POOL, cases[index].val);
+      if (0 != strcmp(cases[index].text, got)) {
+        bad = said("omni: expected ", cases[index].text, " but got ", got);
+      }
+    }
+    report(writelabel, NULL != bad, bad);
+  }
+
+  if (wanted(readlabel)) {
+    bad = NULL;
+    for (index = 0; NULL == bad && index < sizeof(cases) / sizeof(cases[0]); index++) {
+      char *err = NULL;
+      char json[64];
+      omni_json *list;
+
+      snprintf(json, sizeof(json), "[%s]", cases[index].text);
+      list = omni_parse(POOL, json, &err);
+      if (NULL == list) {
+        bad = said(json, ": ", err, "");
+      } else if (1 != list->listlen || !omni_isnum(list->list[0]) ||
+                 omni_numval(list->list[0]) != cases[index].val) {
+        bad = said("omni: ", json, " was read as ", omni_jsonstr(POOL, list));
+      }
+    }
+    for (index = 0; NULL == bad && index < sizeof(refused) / sizeof(refused[0]); index++) {
+      char *err = NULL;
+      if (NULL != omni_parse(POOL, refused[index], &err)) {
+        bad = said("omni: expected a parse error for ", refused[index], "", "");
+      }
+    }
+    report(readlabel, NULL != bad, bad);
+  }
+}
+
 /* ---- capabilities (spec/ext.json) --------------------------------- */
 
 /* The ctxargs subject: the context comes first, and must arrive
@@ -1238,6 +1319,11 @@ int main(int argc, char **argv) {
   omni_runner *runner;
   omni_runpack *pack;
 
+  /* tools/comma_locale.sh runs the suite a second time, in the locale it sets. */
+  if (NULL != getenv("OMNI_DECIMAL_POINT")) {
+    setlocale(LC_ALL, "");
+  }
+
   POOL = omni_pool_new();
 
   if (1 < argc) {
@@ -1309,6 +1395,7 @@ int main(int argc, char **argv) {
   checkmessage();
   nanequality();
   unicodeescapes();
+  numbertext();
   extsuite();
   livesuite();
 

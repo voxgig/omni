@@ -9,7 +9,9 @@
 // harness keeps `make test` dependency-free.
 
 #include <algorithm>
+#include <clocale>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <iostream>
@@ -730,7 +732,71 @@ void unicodelone() {
   }
 }
 
+// A number is read and written as JSON spells it, whatever decimal point the
+// process's locale has.
+const std::vector<std::pair<double, std::string>> NUMBERS = {
+    {0.1, "0.1"},
+    {1.5, "1.5"},
+    {-2.25, "-2.25"},
+    {0.1 + 0.2, "0.30000000000000004"},
+    {123456.789, "123456.789"},
+    {0.000001, "0.000001"},
+    {1e-7, "1e-7"},
+    {1.5e-10, "1.5e-10"},
+    {1e21, "1e+21"},
+    {123456789012345680000.0, "123456789012345680000"},
+    {9007199254740993.0, "9007199254740992"},
+    {5e-324, "5e-324"},
+    {1.7976931348623157e308, "1.7976931348623157e+308"},
+    {7.120236347223045e-307, "7.120236347223045e-307"},
+    {5.0, "5"},
+    {-0.0, "0"},
+};
+
+// tools/comma_locale.sh names the decimal point of the locale it set, so a
+// locale that did not load is a failure here.
+void localepoint() {
+  std::string have = std::localeconv()->decimal_point;
+  if (std::getenv("OMNI_DECIMAL_POINT") != have) {
+    throw std::runtime_error("omni: the locale's is " + have);
+  }
+}
+
+void numberwritten() {
+  for (const auto& entry : NUMBERS) {
+    std::string got = omni::numstr(entry.first);
+    if (entry.second != got) {
+      throw std::runtime_error("omni: expected " + entry.second + " but got " + got);
+    }
+  }
+}
+
+void numberread() {
+  for (const auto& entry : NUMBERS) {
+    omni::Json list = omni::Json::parse("[" + entry.second + "]");
+    if (1 != list.listval.size() || !list.listval[0].isnum() ||
+        list.listval[0].numval != entry.first) {
+      throw std::runtime_error("omni: [" + entry.second + "] was read as " +
+                               omni::jsonstr(list));
+    }
+  }
+
+  for (const char* text : {"[1-2]", "[1.2.3]", "[1e]", "[--1]"}) {
+    try {
+      omni::Json::parse(text);
+    } catch (const std::runtime_error&) {
+      continue;
+    }
+    throw std::runtime_error(std::string("omni: expected a parse error for ") + text);
+  }
+}
+
 int main(int argc, char** argv) {
+  // tools/comma_locale.sh runs the suite a second time, in the locale it sets.
+  if (nullptr != std::getenv("OMNI_DECIMAL_POINT")) {
+    std::setlocale(LC_ALL, "");
+  }
+
   if (1 < argc) {
     ONLY = argv[1];
   }
@@ -785,6 +851,11 @@ int main(int argc, char** argv) {
   testcase("deepequal: two distinct NaNs are structurally equal", nanequality);
   testcase("parse: an escaped surrogate pair is the literal character", unicodepair);
   testcase("parse: a lone surrogate escape is refused", unicodelone);
+  if (nullptr != std::getenv("OMNI_DECIMAL_POINT")) {
+    testcase("locale: the decimal point is the one this run asks for", localepoint);
+  }
+  testcase("numstr: a number's text is JavaScript's, in any locale", numberwritten);
+  testcase("parse: a number is read with '.', in any locale", numberread);
 
   testcase("ext capabilities", extcapabilities);
   testcase("ext ctxargs", [&E] { E.runset(E.set("ctxargs"), FIBSHIFTED); });

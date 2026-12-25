@@ -400,10 +400,14 @@ inline bool matchval(const Json& check, const Json& base) {
       }
     }
 
+    // ASCII's lower case: tolower follows the locale, and in Turkish leaves 'I' as it is.
+    auto lowerascii = [](char ch) {
+      return ('A' <= ch && 'Z' >= ch) ? static_cast<char>(ch + ('a' - 'A')) : ch;
+    };
     std::string lowbase = basestr;
     std::string lowwant = text;
-    std::transform(lowbase.begin(), lowbase.end(), lowbase.begin(), ::tolower);
-    std::transform(lowwant.begin(), lowwant.end(), lowwant.begin(), ::tolower);
+    std::transform(lowbase.begin(), lowbase.end(), lowbase.begin(), lowerascii);
+    std::transform(lowwant.begin(), lowwant.end(), lowwant.begin(), lowerascii);
 
     return std::string::npos != lowbase.find(lowwant);
   }
