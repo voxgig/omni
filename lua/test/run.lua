@@ -19,10 +19,9 @@ local PASSCOUNT = 0
 local FAILCOUNT = 0
 
 -- tools/comma_locale.sh runs the suite a second time, in the locale it sets.
--- Its numbers only: this port's letter case would follow the locale too.
 local DECIMALPOINT = os.getenv('OMNI_DECIMAL_POINT')
 if nil ~= DECIMALPOINT then
-  os.setlocale('', 'numeric')
+  os.setlocale('')
 end
 
 -- Find the shared spec directory by walking up from the working directory.

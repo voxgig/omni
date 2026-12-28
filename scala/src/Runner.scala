@@ -180,7 +180,7 @@ object Runner:
         if 2 < text.length && text.startsWith("/") && text.endsWith("/") then
           try Pattern.compile(text.substring(1, text.length - 1)).matcher(basestr).find()
           catch case NonFatal(_) => false
-        else basestr.toLowerCase.contains(text.toLowerCase)
+        else basestr.toLowerCase(java.util.Locale.ROOT).contains(text.toLowerCase(java.util.Locale.ROOT))
 
       case None => deepequal(check, base)
 

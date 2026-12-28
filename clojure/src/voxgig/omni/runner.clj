@@ -147,7 +147,8 @@
             (try
               (.find (.matcher (Pattern/compile (subs want 1 (dec (count want)))) basestr))
               (catch PatternSyntaxException _ false))
-            (string/includes? (string/lower-case basestr) (string/lower-case want))))
+            (string/includes? (.toLowerCase ^String basestr java.util.Locale/ROOT)
+                              (.toLowerCase ^String want java.util.Locale/ROOT))))
 
         :else (u/deepequal want base)))))
 

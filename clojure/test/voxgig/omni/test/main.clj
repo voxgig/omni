@@ -307,6 +307,14 @@
     (testcase "info" #(runset (spec-set "info") FIBINFO))
     (testcase "nulls" #(runsetflags (spec-set "nulls") {:null false} FIBINFO))
     (testcase "error" #(runset (spec-set "error") FIB))
+    ;; In Turkish the lower case of I is not i: a text expectation must fold
+    ;; the same letters whatever the locale.
+    (testcase "error: a text expectation folds letters the same in every locale"
+              #(let [before (java.util.Locale/getDefault)]
+                 (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+                 (try
+                   (runset (spec-set "error") FIB)
+                   (finally (java.util.Locale/setDefault before)))))
     (testcase "errcode" #((:runset RC) ((:set RC) "errcode") FIB))
     (testcase "match" #(runset (spec-set "match") FIB))
     (testcase "matchinfo" #(runset (spec-set "matchinfo") FIBINFO))

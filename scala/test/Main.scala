@@ -375,6 +375,14 @@ object Main:
     testcase("info") { R.runset(R.set("info"), Some(FIBINFO)) }
     testcase("nulls") { R.runsetflags(R.set("nulls"), Flags.nonull(), Some(FIBINFO)) }
     testcase("error") { R.runset(R.set("error"), Some(FIB)) }
+    // In Turkish the lower case of I is not i: a text expectation must fold
+    // the same letters whatever the locale.
+    testcase("error: a text expectation folds letters the same in every locale") {
+      val before = java.util.Locale.getDefault
+      java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+      try R.runset(R.set("error"), Some(FIB))
+      finally java.util.Locale.setDefault(before)
+    }
     testcase("errcode") { RC.runset(RC.set("errcode"), Some(FIB)) }
     testcase("match") { R.runset(R.set("match"), Some(FIB)) }
     testcase("matchinfo") { R.runset(R.set("matchinfo"), Some(FIBINFO)) }

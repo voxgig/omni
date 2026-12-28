@@ -19,6 +19,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class FibTest {
@@ -186,6 +187,17 @@ public final class FibTest {
     testcase(
         "nulls", () -> R.runsetflags(R.set("nulls"), Runner.flags("null", false), FIBINFO));
     testcase("error", () -> R.runset(R.set("error"), FIB));
+    // In Turkish the lower case of I is not i: a text expectation must fold
+    // the same letters whatever the locale.
+    testcase("error: a text expectation folds letters the same in every locale", () -> {
+      Locale before = Locale.getDefault();
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+      try {
+        R.runset(R.set("error"), FIB);
+      } finally {
+        Locale.setDefault(before);
+      }
+    });
     testcase("errcode", () -> RC.runset(RC.set("errcode"), FIB));
     testcase("match", () -> R.runset(R.set("match"), FIB));
     testcase("matchinfo", () -> R.runset(R.set("matchinfo"), FIBINFO));
