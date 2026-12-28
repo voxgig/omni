@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -133,15 +134,81 @@ inline bool deepequal(const Json& a, const Json& b) {
   return false;
 }
 
+// mant * 10^scale as strtod reads it. The text has no decimal point, so the
+// locale has no say in it.
+inline double numread(unsigned long long mant, int scale) {
+  return std::strtod((std::to_string(mant) + "e" + std::to_string(scale)).c_str(), nullptr);
+}
+
+// The fewest digits that read back as val, laid out as JavaScript's String(val)
+// lays them out, with '.' for the point whatever the locale.
+inline std::string numshortest(double val) {
+  double mag = std::fabs(val);
+  unsigned long long mant = 0;
+  int scale = 0;
+
+  for (int prec = 0; prec < 17; prec++) {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%.*e", prec, mag);
+
+    const char* at = text;
+    mant = 0;
+    for (; 'e' != *at; at++) {
+      if ('0' <= *at && '9' >= *at) {
+        mant = mant * 10 + static_cast<unsigned long long>(*at - '0');
+      }
+    }
+    scale = std::atoi(at + 1) - prec;
+
+    double read = numread(mant, scale);
+    if (read == mag) {
+      break;
+    }
+    // The nearest text of this length is not always one that reads back: the
+    // doubles below a power of two lie closer than those above it, so the
+    // text one step the other way may, where the nearest does not.
+    unsigned long long near = read < mag ? mant + 1 : mant - 1;
+    if (numread(near, scale) == mag) {
+      mant = near;
+      break;
+    }
+  }
+
+  std::string digits = std::to_string(mant);
+  int point = scale + static_cast<int>(digits.size());
+  while (1 < digits.size() && '0' == digits.back()) {
+    digits.pop_back();
+  }
+  int ndigits = static_cast<int>(digits.size());
+
+  std::string out = val < 0 ? "-" : "";
+
+  if (ndigits <= point && 21 >= point) {
+    out += digits + std::string(static_cast<size_t>(point - ndigits), '0');
+  } else if (0 < point && 21 >= point) {
+    out += digits.substr(0, static_cast<size_t>(point)) + "." +
+           digits.substr(static_cast<size_t>(point));
+  } else if (-6 < point && 0 >= point) {
+    out += "0." + std::string(static_cast<size_t>(-point), '0') + digits;
+  } else {
+    out += digits.substr(0, 1);
+    if (1 < ndigits) {
+      out += "." + digits.substr(1);
+    }
+    out += (1 > point ? "e-" : "e+") + std::to_string(std::abs(point - 1));
+  }
+
+  return out;
+}
+
 // Render a number the same way in every port: 5.0 prints as 5.
 inline std::string numstr(double val) {
   if (std::isnan(val) || std::isinf(val)) {
     return "null";
   }
 
-  char text[64];
-
   if (val == std::floor(val) && std::fabs(val) < 9007199254740992.0) {
+    char text[64];
     std::snprintf(text, sizeof(text), "%.0f", val);
     if (0 == std::string(text).compare("-0")) {
       return "0";
@@ -149,8 +216,7 @@ inline std::string numstr(double val) {
     return text;
   }
 
-  std::snprintf(text, sizeof(text), "%.17g", val);
-  return text;
+  return numshortest(val);
 }
 
 // Render a string as a JSON string literal.

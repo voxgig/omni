@@ -58,3 +58,10 @@ release once at the end.
 - A string is NUL-terminated, so the parser refuses a `\u0000` escape
   rather than drop it. A lone surrogate escape is refused too, as in the
   other UTF-8 ports; see `DOCS.md`, per-port variance.
+- A number is read and written with `.`, in the fewest digits that read
+  back, whatever the process's locale, and a text `err` expectation
+  ignores the case of ASCII letters only. A pattern still follows the
+  locale, as POSIX patterns do: once a UTF-8 locale is set, `\w`, `\d`
+  and a range take in characters past ASCII. `make test` runs the suite a
+  second time in a locale with a decimal comma, which
+  `tools/comma_locale.sh` builds where the system has none.

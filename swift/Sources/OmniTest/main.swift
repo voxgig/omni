@@ -418,6 +418,57 @@ func checkunicodelone() throws {
   }
 }
 
+// A grapheme of more than one scalar is read as the scalars JSON sees.
+func checkscalars() throws {
+  let cases: [(String, Json)] = [
+    ("{\r\n  \"a\": 1\r\n}\r\n", Json.mapOf([("a", .num(1))])),
+    ("[1,\r\n2]", .list([.num(1), .num(2)])),
+    ("\"\u{301}a\"", .str("\u{301}a")),
+    ("\"\\\\\u{301}\"", .str("\\\u{301}")),
+    ("\"\u{301}\"", .str("\u{301}")),
+    ("{\"\u{301}k\":\"\u{1F1EE}\u{1F1EA}\"}", Json.mapOf([("\u{301}k", .str("\u{1F1EE}\u{1F1EA}"))])),
+  ]
+  for (text, want) in cases {
+    let got = try Json.parse(text)
+    guard deepequal(got, want) else {
+      throw OmniError("omni: \(jsonstr(.str(text))) was read as \(jsonstr(got))")
+    }
+  }
+
+  guard case .str(let kept) = try Json.parse("\"\u{301}a\""), [0x301, 0x61] == kept.unicodeScalars.map({ $0.value })
+  else {
+    throw OmniError("omni: a leading combining mark must be kept as its own scalar")
+  }
+}
+
+// What JSON.parse refuses is refused, and what it reads is read.
+func checkgrammar() throws {
+  let refused = [
+    "+1", "01", "-01", "1.", ".5", "-.5", "1.e5", "1e", "1e+", "-", "--1", "0x10", "1_0", "\u{663}",
+    "\u{bd}", "[1,]", "\"a\nb\"", "\"a\r\nb\"", "\"a\tb\"", "\"a\u{0}b\"", "\"a\u{1f}b\"", "\"\\v\"", "\"\\u00g1\"",
+    "\"\\u\u{661}234\"",
+  ]
+  for text in refused {
+    guard nil == (try? Json.parse(text)) else {
+      throw OmniError("omni: expected a parse error for \(jsonstr(.str(text)))")
+    }
+  }
+
+  let read: [(String, Double)] = [
+    ("0", 0), ("-0", 0), ("10", 10), ("1.5", 1.5), ("-2.25", -2.25), ("0.5", 0.5), ("1e5", 100000),
+    ("1E+5", 100000), ("-1.25e-3", -0.00125), ("0e0", 0), ("123456.789", 123456.789),
+  ]
+  for (text, want) in read {
+    guard case .num(let got) = try Json.parse(text), want == got else {
+      throw OmniError("omni: \(text) must read as \(want)")
+    }
+  }
+
+  guard case .str("a\u{7f}\u{a0}b") = try Json.parse("\"a\u{7f}\u{a0}b\"") else {
+    throw OmniError("omni: a character from U+0020 up is kept as it is")
+  }
+}
+
 let args = CommandLine.arguments
 if 1 < args.count {
   ONLY = args[1]
@@ -593,6 +644,8 @@ testcase("reports entry index and id") { try checkmessage() }
 testcase("deepequal matches NaN with NaN, structurally") { try checknan() }
 testcase("parse: an escaped surrogate pair is the literal character") { try checkunicodepair() }
 testcase("parse: a lone surrogate escape is refused") { try checkunicodelone() }
+testcase("parse: a text is read by scalar, not by grapheme") { try checkscalars() }
+testcase("parse: a number and a string follow JSON's grammar") { try checkgrammar() }
 
 extsuite()
 
