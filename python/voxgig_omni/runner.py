@@ -71,11 +71,17 @@ def _whole(text: str) -> Any:
     return int(text)
 
 
+def _notjson(text: str) -> Any:
+    """Refuse NaN, Infinity and -Infinity, which json.load reads and JSON
+    does not spell."""
+    raise ValueError('omni: not JSON: ' + text)
+
+
 def loadspec(specref: Any) -> Any:
     """Load a spec: a path to a JSON file, or an already-parsed object."""
     if isinstance(specref, str):
         with open(specref, encoding='utf-8') as spechandle:
-            return json.load(spechandle, parse_int=_whole)
+            return json.load(spechandle, parse_int=_whole, parse_constant=_notjson)
     return specref
 
 

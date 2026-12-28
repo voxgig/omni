@@ -340,6 +340,25 @@ class TestPastTheRange(unittest.TestCase):
         self.assertEqual(float('-inf'), spec['list'][4])
 
 
+class TestNotJson(unittest.TestCase):
+    """NaN, Infinity and -Infinity are not JSON: JSON.parse refuses them."""
+
+    def test_a_constant_json_does_not_spell_is_refused(self):
+        texts = ['NaN', 'Infinity', '-Infinity', '[NaN]', '{"a": Infinity}',
+                 '{"a": [1, -Infinity]}']
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'constant.json')
+            for text in texts:
+                with open(path, 'w', encoding='utf-8') as handle:
+                    handle.write(text)
+                with self.assertRaises(ValueError, msg=text):
+                    loadspec(path)
+
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write('{"a": ["NaN", "Infinity", null, true]}')
+            self.assertEqual({'a': ['NaN', 'Infinity', None, True]}, loadspec(path))
+
+
 class TestNumStr(unittest.TestCase):
     """A number's text is JavaScript's String(val), which the canonical writes."""
 
