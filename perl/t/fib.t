@@ -10,7 +10,8 @@ use warnings;
 use File::Basename qw(dirname);
 use File::Spec;
 use JSON::PP ();
-use Test::More tests => 31;
+use POSIX ();
+use Test::More tests => 32;
 
 use Voxgig::Omni::Runner qw(makeRunner);
 use Fib qw(fib fibinfo fibrange fibseq);
@@ -303,4 +304,54 @@ subtest 'deepequal: NaN equals NaN, structurally' => sub {
     ok( !Voxgig::Omni::Util::deepequal( 1.0, $nan1 ), 'a real number does not equal NaN' );
     ok( !Voxgig::Omni::Util::deepequal( JSON::PP::true, 1 ), 'a bool is never a number' );
     ok( !Voxgig::Omni::Util::deepequal( 1, 2 ), 'different numbers are not equal' );
+};
+
+# tools/comma_locale.sh runs this file a second time, in the locale it sets,
+# and names that locale's decimal point, so one that did not load is a
+# failure here. Only this subtest adopts it. The locale's own library is
+# asked for the point, not sprintf: outside `use locale` perl 5.38 writes
+# an adopted locale's comma and perl 5.42 does not.
+subtest q{numstr: a number's text is JavaScript's, in any locale} => sub {
+    my $inf   = 9**9**9;
+    my @cases = (
+        [ 0.1,                     '0.1' ],
+        [ 1.5,                     '1.5' ],
+        [ -2.25,                   '-2.25' ],
+        [ 0.1 + 0.2,               '0.30000000000000004' ],
+        [ 123456.789,              '123456.789' ],
+        [ 12345678.9,              '12345678.9' ],
+        [ 0.05,                    '0.05' ],
+        [ 0.000001,                '0.000001' ],
+        [ 1e-7,                    '1e-7' ],
+        [ 1.5e-10,                 '1.5e-10' ],
+        [ 1e21,                    '1e+21' ],
+        [ 1e23,                    '1e+23' ],
+        [ 1e30,                    '1e+30' ],
+        [ 123456789012345680000.0, '123456789012345680000' ],
+        [ 9007199254740993.0,      '9007199254740992' ],
+        [ 9223372036854775807,     '9223372036854776000' ],
+        [ 5e-324,                  '5e-324' ],
+        [ 1.7976931348623157e308,  '1.7976931348623157e+308' ],
+        [ 7.120236347223045e-307,  '7.120236347223045e-307' ],
+        [ 5.0,                     '5' ],
+        [ -0.0,                    '0' ],
+        [ $inf,                    'null' ],
+        [ -$inf,                   'null' ],
+        [ $inf - $inf,             'null' ],
+    );
+    my $point = $ENV{OMNI_DECIMAL_POINT};
+    plan tests => 1 + scalar(@cases) + ( defined $point ? 1 : 0 );
+
+    my $was = POSIX::setlocale( POSIX::LC_ALL() );
+    if ( defined $point ) {
+        POSIX::setlocale( POSIX::LC_ALL(), q{} );
+        is( POSIX::localeconv()->{decimal_point}, $point, 'the decimal point is the one this run asks for' );
+    }
+
+    for my $case (@cases) {
+        is( Voxgig::Omni::Util::numstr( $case->[0] ), $case->[1], "writes $case->[1]" );
+    }
+    is( Voxgig::Omni::Util::jsonstr( [ 0.1, 1.5, 1e-7, $inf ] ), '[0.1,1.5,1e-7,null]', 'writes a list' );
+
+    POSIX::setlocale( POSIX::LC_ALL(), $was );
 };

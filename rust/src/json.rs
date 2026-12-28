@@ -365,12 +365,55 @@ fn parsehex4(chars: &[char], pos: &mut usize) -> Result<u32, String> {
     Ok(code)
 }
 
+/// Whether text is a number as JSON spells one: an optional '-', a whole part
+/// with no leading zero, an optional fraction, an optional exponent.
+/// str::parse also reads "+1", "01", "1." and ".5", so it is not asked.
+fn isjsonnumber(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        let mut at = from;
+        while at < bytes.len() && bytes[at].is_ascii_digit() {
+            at += 1;
+        }
+        at
+    };
+    let mut at = 0;
+
+    if at < bytes.len() && bytes[at] == b'-' {
+        at += 1;
+    }
+
+    let mut end = digits(at);
+    if end == at || (bytes[at] == b'0' && 1 < end - at) {
+        return false;
+    }
+    at = end;
+
+    if at < bytes.len() && bytes[at] == b'.' {
+        end = digits(at + 1);
+        if end == at + 1 {
+            return false;
+        }
+        at = end;
+    }
+
+    if at < bytes.len() && (bytes[at] == b'e' || bytes[at] == b'E') {
+        at += 1;
+        if at < bytes.len() && (bytes[at] == b'-' || bytes[at] == b'+') {
+            at += 1;
+        }
+        end = digits(at);
+        if end == at {
+            return false;
+        }
+        at = end;
+    }
+
+    at == bytes.len()
+}
+
 fn parsenum(chars: &[char], pos: &mut usize) -> Result<Json, String> {
     let start = *pos;
-
-    if *pos < chars.len() && (chars[*pos] == '-' || chars[*pos] == '+') {
-        *pos += 1;
-    }
 
     while *pos < chars.len() {
         let char = chars[*pos];
@@ -387,7 +430,12 @@ fn parsenum(chars: &[char], pos: &mut usize) -> Result<Json, String> {
         }
     }
 
+    // The number must be the whole of the scanned run: `1-2` scans as one
+    // token, and reading only its head would accept malformed JSON.
     let text: String = chars[start..*pos].iter().collect();
+    if !isjsonnumber(&text) {
+        return Err(format!("omni: bad JSON number [{}] at {}", text, start));
+    }
     text.parse::<f64>()
         .map(Json::Num)
         .map_err(|_| format!("omni: bad JSON number [{}] at {}", text, start))

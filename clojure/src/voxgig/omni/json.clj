@@ -60,16 +60,22 @@
   (or (Character/isDigit ^char ch)
       (= \. ch) (= \e ch) (= \E ch) (= \- ch) (= \+ ch)))
 
+;; A number as JSON spells one: an optional '-', a whole part with no leading
+;; zero, an optional fraction, an optional exponent. parseDouble also reads
+;; "+1", "01", "1." and ".5", so it is not asked.
+(def ^:private jsonnumber #"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?")
+
 (defn- parse-number [^String text pos]
   (let [start pos
-        stop (loop [at (if (and (< pos (.length text))
-                                (or (= \- (.charAt text pos)) (= \+ (.charAt text pos))))
-                         (inc pos)
-                         pos)]
+        stop (loop [at pos]
                (if (and (< at (.length text)) (numchar? (.charAt text at)))
                  (recur (inc at))
                  at))
+        ;; The number must be the whole of the scanned run: `1-2` scans as one
+        ;; token, and reading only its head would accept malformed JSON.
         span (subs text start stop)]
+    (when-not (re-matches jsonnumber span)
+      (throw (ex-info (str "omni: bad JSON number [" span "] at " start) {:pos start})))
     (try
       [(Double/parseDouble span) stop]
       (catch NumberFormatException _

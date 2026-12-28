@@ -73,7 +73,6 @@ import Data.List (isInfixOf, isPrefixOf, sortBy)
 import Data.Maybe (fromMaybe, isJust)
 import Numeric (showHex)
 import System.IO (IOMode (ReadMode), hGetContents', hSetEncoding, utf8, withFile)
-import Text.Printf (printf)
 
 -- ---- the JSON value model -------------------------------------------
 
@@ -176,22 +175,63 @@ instance Exception OmniError
 
 -- ---- number and string rendering ------------------------------------
 
--- | Render a number the same way in every port: 5.0 prints as 5.
+-- | The fewest digits that read back as a positive number, and where the
+-- point falls among them. Exact arithmetic throughout, so no text is
+-- formatted or read on the way.
+shortest :: Double -> (String, Int)
+shortest mag = pick [1 .. 17]
+  where
+    exact = toRational mag
+    high = decade (floor (logBase 10 mag :: Double))
+
+    -- logBase can be one out either way.
+    decade :: Int -> Int
+    decade guess
+      | 10 ^^ (guess + 1) <= exact = decade (guess + 1)
+      | 10 ^^ guess > exact = decade (guess - 1)
+      | otherwise = guess
+
+    pick (count : more) =
+      case filter (readsback scale) [near, other] of
+        mant : _ -> place mant scale
+        [] -> pick more
+      where
+        scale = high + 1 - count
+        near = round (exact / 10 ^^ scale) :: Integer
+        -- The nearest text of this length is not always one that reads
+        -- back: the doubles below a power of two lie closer than those
+        -- above it, so the text one step the other way may.
+        other = if fromInteger near * 10 ^^ scale < exact then near + 1 else near - 1
+    pick [] = place (round (exact / 10 ^^ (high - 16))) (high - 16)
+
+    readsback scale mant = fromRational (fromInteger mant * 10 ^^ scale) == mag
+
+    place :: Integer -> Int -> (String, Int)
+    place mant scale =
+      let digits = show mant
+       in (reverse (dropWhile (== '0') (reverse digits)), scale + length digits)
+
+-- | Render a number the same way in every port: 5.0 prints as 5. Anything
+-- else is laid out as JavaScript's String lays it out.
 numstr :: Double -> String
 numstr value
   | isNaN value || isInfinite value = "null"
   | value == fromIntegral rounded && abs value < 9007199254740992.0 = show rounded
-  | otherwise = trimzeros (printf "%.17g" value)
+  | otherwise = (if value < 0 then "-" else "") ++ laidout
   where
     rounded = truncate value :: Integer
+    (digits, point) = shortest (abs value)
+    count = length digits
 
-    trimzeros text =
-      if '.' `elem` text && 'e' `notElem` text && 'E' `notElem` text
-        then reverse (dropdot (dropWhile (== '0') (reverse text)))
-        else text
-
-    dropdot ('.' : rest) = rest
-    dropdot rest = rest
+    laidout
+      | count <= point && point <= 21 = digits ++ replicate (point - count) '0'
+      | 0 < point && point <= 21 = take point digits ++ "." ++ drop point digits
+      | -6 < point && point <= 0 = "0." ++ replicate (negate point) '0' ++ digits
+      | otherwise =
+          take 1 digits
+            ++ (if 1 < count then "." ++ drop 1 digits else "")
+            ++ (if point < 1 then "e-" else "e+")
+            ++ show (abs (point - 1))
 
 -- | Render a string as a JSON string literal.
 quote :: String -> String
@@ -348,22 +388,42 @@ parseString ('\\' : escape : rest) out = case escape of
       | otherwise = fromEnum ch - fromEnum 'A' + 10
 parseString (ch : rest) out = parseString rest (ch : out)
 
+-- | Whether a text is a number as JSON spells one: an optional '-', a whole
+-- part with no leading zero, an optional fraction, an optional exponent.
+-- 'reads' also takes "01", so it is not asked.
+isJsonNumber :: String -> Bool
+isJsonNumber text = whole (skipOne (== '-') text)
+  where
+    skipOne want (ch : more) | want ch = more
+    skipOne _ other = other
+
+    whole chars = case span isDigit chars of
+      ("", _) -> False
+      ('0' : _ : _, _) -> False
+      (_, more) -> fraction more
+
+    fraction ('.' : more) = case span isDigit more of
+      ("", _) -> False
+      (_, rest) -> power rest
+    fraction more = power more
+
+    power (mark : more)
+      | 'e' == mark || 'E' == mark =
+          case span isDigit (skipOne (\ch -> '-' == ch || '+' == ch) more) of
+            ("", _) -> False
+            (_, rest) -> null rest
+    power more = null more
+
 parseNumber :: String -> Either String (Json, String)
 parseNumber text =
-  let (sign, afterSign) = span (\ch -> '-' == ch || '+' == ch) text
-      (digits, rest) = span (\ch -> isDigit ch || '.' == ch || 'e' == ch || 'E' == ch || '-' == ch || '+' == ch) afterSign
-      span' = sign ++ digits
-   in if null digits
-        then Left "omni: bad JSON number"
-        else case reads (fixup span') :: [(Double, String)] of
+  -- The number must be the whole of the scanned run: `1-2` scans as one
+  -- token, and reading only its head would accept malformed JSON.
+  let (run, rest) = span (\ch -> isDigit ch || '.' == ch || 'e' == ch || 'E' == ch || '-' == ch || '+' == ch) text
+   in if not (isJsonNumber run)
+        then Left ("omni: bad JSON number [" ++ run ++ "]")
+        else case reads run :: [(Double, String)] of
           [(value, "")] -> Right (Num value, rest)
-          _ -> Left ("omni: bad JSON number [" ++ span' ++ "]")
-  where
-    -- Haskell's `reads` wants a digit before the point and no leading '+'.
-    fixup ('+' : more) = fixup more
-    fixup ('-' : '.' : more) = "-0." ++ more
-    fixup ('.' : more) = "0." ++ more
-    fixup other = other
+          _ -> Left ("omni: bad JSON number [" ++ run ++ "]")
 
 -- | Load a spec: a path to a JSON file.
 loadspec :: String -> IO Json

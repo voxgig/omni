@@ -386,6 +386,79 @@ unicodeLone =
       Left message | "lone surrogate" `isInfixOf` message -> pure ()
       other -> throwIO (OmniError ("omni: expected a lone surrogate error for " ++ text ++ ", got " ++ show other))
 
+numberWritten :: IO ()
+numberWritten = do
+  mapM_
+    written
+    [ (0.1, "0.1"),
+      (1.5, "1.5"),
+      (-2.25, "-2.25"),
+      (0.1 + 0.2, "0.30000000000000004"),
+      (123456.789, "123456.789"),
+      (12345678.9, "12345678.9"),
+      (0.05, "0.05"),
+      (0.000001, "0.000001"),
+      (1e-7, "1e-7"),
+      (1.5e-10, "1.5e-10"),
+      (1e21, "1e+21"),
+      (1e23, "1e+23"),
+      (1e30, "1e+30"),
+      (123456789012345680000.0, "123456789012345680000"),
+      (9007199254740993.0, "9007199254740992"),
+      (5e-324, "5e-324"),
+      (1.7976931348623157e308, "1.7976931348623157e+308"),
+      (7.120236347223045e-307, "7.120236347223045e-307"),
+      (5.0, "5"),
+      (-0.0, "0"),
+      (1 / 0, "null"),
+      (-1 / 0, "null"),
+      (0 / 0, "null")
+    ]
+  expect
+    (Right "[0.1,1.5,1e-7,null]" == fmap jsonstr (parse "[0.1, 1.5, 1e-7, 1e999]"))
+    "[0.1, 1.5, 1e-7, 1e999] must be written as [0.1,1.5,1e-7,null]"
+  where
+    written :: (Double, String) -> IO ()
+    written (value, text) =
+      expect (text == numstr value) ("expected " ++ text ++ " but got " ++ numstr value)
+
+-- JSON spells a number one way: an optional '-', a whole part with no
+-- leading zero, an optional fraction, an optional exponent. reads takes more
+-- than that, so the texts it would take are named here.
+numberGrammar :: IO ()
+numberGrammar = do
+  let taken = filter (\text -> either (const False) (const True) (parse ("[" ++ text ++ "]"))) refused
+  expect (null taken) ("read as a number: " ++ unwords taken)
+  mapM_ reads' wanted
+  where
+    refused =
+      [ "+1", "01", "-01", "1.", ".5", "-.5", "+.5", "1.e5", "00", "-00", "0.", "1e", "1e+",
+        "-", "+", ".", "--1", "0x10", "1_0", "1-2", "1.2.3", "1e1.5", "1.5.", "Infinity",
+        "-Infinity", "NaN", "\1635", "1\1635"
+      ]
+    wanted =
+      [ ("0", "0"),
+        ("-0", "0"),
+        ("10", "10"),
+        ("1.5", "1.5"),
+        ("-2.25", "-2.25"),
+        ("0.5", "0.5"),
+        ("1e5", "100000"),
+        ("1E+5", "100000"),
+        ("1e05", "100000"),
+        ("-1.25e-3", "-0.00125"),
+        ("0e0", "0"),
+        ("0.0e-0", "0"),
+        ("1.0", "1"),
+        ("123456.789", "123456.789"),
+        ("1." ++ replicate 70 '0', "1"),
+        ("0." ++ replicate 69 '0' ++ "1", "1e-70"),
+        ("1e999", "null")
+      ]
+    reads' (text, written) =
+      let got = either id jsonstr (parse ("[" ++ text ++ "]"))
+       in expect (("[" ++ written ++ "]") == got) ("[" ++ text ++ "] was read as " ++ got)
+
 rejectsMalformedVersionBlock :: IO ()
 rejectsMalformedVersionBlock =
   expectloadfail
@@ -776,6 +849,8 @@ main = do
   run "loadspec reads UTF-8 whatever the locale" loadspecReadsUtf8
   run "parse: an escaped surrogate pair is the literal character" unicodePair
   run "parse: a lone surrogate escape is refused" unicodeLone
+  run "numstr: a number's text is JavaScript's" numberWritten
+  run "parse: a number is spelled as JSON spells it" numberGrammar
   run "rejects an unsupported spec version" rejectsUnsupportedVersion
   run "rejects an unknown required capability" rejectsUnknownCapability
   run "rejects a malformed version block" rejectsMalformedVersionBlock

@@ -8,6 +8,7 @@
 // any host framework (JUnit included) reports it as a failure. This
 // harness keeps `make test` dependency-free.
 
+import com.voxgig.omni.Json;
 import com.voxgig.omni.Runner;
 import com.voxgig.omni.Runner.OmniError;
 import com.voxgig.omni.Runner.Provider;
@@ -226,6 +227,8 @@ public final class FibTest {
     testcase("reports entry index and id", FibTest::checkmessage);
 
     testcase("deepequal: NaN equals NaN, structurally", FibTest::deepequalNaN);
+
+    testcase("parse: a number is spelled as JSON spells it", FibTest::numbergrammar);
 
     System.out.println("\n" + passcount + " passed, " + failcount + " failed");
     System.exit(0 == failcount ? 0 : 1);
@@ -472,6 +475,51 @@ public final class FibTest {
   static void require(boolean cond, String what) {
     if (!cond) {
       throw new IllegalStateException("omni: " + what);
+    }
+  }
+
+  // JSON spells a number one way: an optional '-', a whole part with no
+  // leading zero, an optional fraction, an optional exponent. Double.valueOf
+  // reads more than that, so the texts it would take are named here.
+  static void numbergrammar() {
+    StringBuilder taken = new StringBuilder();
+    for (String text :
+        new String[] {
+          "+1", "01", "-01", "1.", ".5", "-.5", "+.5", "1.e5", "00", "-00", "0.", "1e", "1e+",
+          "-", "+", ".", "--1", "0x10", "1_0", "1-2", "1.2.3", "1e1.5", "1.5.", "Infinity",
+          "-Infinity", "NaN", "1d", "1f", "0x1p3", "\u0663", "1\u0663"
+        }) {
+      try {
+        Json.parse("[" + text + "]");
+      } catch (RuntimeException err) {
+        continue;
+      }
+      taken.append(' ').append(text);
+    }
+    require(0 == taken.length(), "read as a number:" + taken);
+
+    Object[][] read = {
+      {"0", 0.0},
+      {"-0", -0.0},
+      {"10", 10.0},
+      {"1.5", 1.5},
+      {"-2.25", -2.25},
+      {"0.5", 0.5},
+      {"1e5", 100000.0},
+      {"1E+5", 100000.0},
+      {"1e05", 100000.0},
+      {"-1.25e-3", -0.00125},
+      {"0e0", 0.0},
+      {"0.0e-0", 0.0},
+      {"1.0", 1.0},
+      {"123456.789", 123456.789},
+      {"1." + "0".repeat(70), 1.0},
+      {"0." + "0".repeat(69) + "1", 1e-70},
+      {"1e999", Double.POSITIVE_INFINITY},
+    };
+    for (Object[] entry : read) {
+      Object got = ((List<?>) Json.parse("[" + entry[0] + "]")).get(0);
+      require(entry[1].equals(got), "[" + entry[0] + "] was read as " + got);
     }
   }
 

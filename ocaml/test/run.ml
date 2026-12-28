@@ -467,6 +467,47 @@ let checkunicodelone () =
     [ "\"\\ud800\""; "\"\\ude00\""; "\"\\ude00\\ud83d\""; "\"\\ud83dx\""; "\"\\ud83d\\u0041\"";
       "\"\\ud83d\\ud83d\"" ]
 
+let checknumberwritten () =
+  List.iter
+    (fun (value, text) ->
+      let got = numstr value in
+      if got <> text then raise (Failure ("omni: expected " ^ text ^ " but got " ^ got)))
+    [ (0.1, "0.1"); (1.5, "1.5"); (-2.25, "-2.25"); (0.1 +. 0.2, "0.30000000000000004");
+      (123456.789, "123456.789"); (12345678.9, "12345678.9"); (0.05, "0.05");
+      (0.000001, "0.000001"); (1e-7, "1e-7"); (1.5e-10, "1.5e-10"); (1e21, "1e+21");
+      (1e23, "1e+23"); (1e30, "1e+30"); (123456789012345680000.0, "123456789012345680000");
+      (9007199254740993.0, "9007199254740992"); (5e-324, "5e-324");
+      (1.7976931348623157e308, "1.7976931348623157e+308");
+      (7.120236347223045e-307, "7.120236347223045e-307"); (5.0, "5"); (-0.0, "0");
+      (infinity, "null"); (neg_infinity, "null"); (nan, "null") ];
+  let got = jsonstr (parse "[0.1, 1.5, 1e-7, -0.0, 1e999]") in
+  if got <> "[0.1,1.5,1e-7,0,null]" then
+    raise (Failure ("omni: [0.1, 1.5, 1e-7, -0.0, 1e999] was written as " ^ got))
+
+(* JSON spells a number one way: an optional '-', a whole part with no leading
+   zero, an optional fraction, an optional exponent. float_of_string reads
+   more than that, so the texts it would take are named here. *)
+let checknumbergrammar () =
+  let taken =
+    List.filter
+      (fun text ->
+        match parse ("[" ^ text ^ "]") with _ -> true | exception Omni_error _ -> false)
+      [ "+1"; "01"; "-01"; "1."; ".5"; "-.5"; "+.5"; "1.e5"; "00"; "-00"; "0."; "1e"; "1e+";
+        "-"; "+"; "."; "--1"; "0x10"; "1_0"; "1-2"; "1.2.3"; "1e1.5"; "1.5."; "Infinity";
+        "-Infinity"; "NaN"; "\xd9\xa3"; "1\xd9\xa3" ]
+  in
+  if taken <> [] then raise (Failure ("omni: read as a number: " ^ String.concat " " taken));
+  List.iter
+    (fun (text, written) ->
+      let got = jsonstr (parse ("[" ^ text ^ "]")) in
+      if got <> "[" ^ written ^ "]" then
+        raise (Failure ("omni: [" ^ text ^ "] was read as " ^ got)))
+    [ ("0", "0"); ("-0", "0"); ("10", "10"); ("1.5", "1.5"); ("-2.25", "-2.25"); ("0.5", "0.5");
+      ("1e5", "100000"); ("1E+5", "100000"); ("1e05", "100000"); ("-1.25e-3", "-0.00125");
+      ("0e0", "0"); ("0.0e-0", "0"); ("1.0", "1"); ("123456.789", "123456.789");
+      ("1." ^ String.make 70 '0', "1"); ("0." ^ String.make 69 '0' ^ "1", "1e-70");
+      ("1e999", "null") ]
+
 (* ---- capabilities (spec/ext.json) and the `all` flag ---------------- *)
 
 (* The ctxargs subject: the context comes first, and must arrive
@@ -685,6 +726,8 @@ let () =
   testcase "deepequal: NaN equals NaN, structurally" checkdeepequalnan;
   testcase "parse: an escaped surrogate pair is the literal character" checkunicodepair;
   testcase "parse: a lone surrogate escape is refused" checkunicodelone;
+  testcase "numstr: a number's text is JavaScript's" checknumberwritten;
+  testcase "parse: a number is spelled as JSON spells it" checknumbergrammar;
 
   testcase "rejects an unsupported spec version" (fun () ->
       expectloadfail badversion "unsupported spec version");

@@ -176,6 +176,70 @@ final class Util
         return $a === $b;
     }
 
+    /** A string of digits, one more or one less. */
+    private static function step(string $digits, int $by): string
+    {
+        for ($at = strlen($digits) - 1; 0 <= $at; $at--) {
+            $digit = (int) $digits[$at] + $by;
+            if (0 <= $digit && 9 >= $digit) {
+                $digits[$at] = (string) $digit;
+                return ltrim($digits, '0');
+            }
+            $digits[$at] = 0 > $digit ? '9' : '0';
+        }
+
+        return '1' . $digits;
+    }
+
+    /**
+     * The fewest digits that read back as $val, laid out as JavaScript's
+     * String($val) lays them out, with '.' for the point whatever the locale.
+     * The digits stay text: seventeen of them overflow a 32-bit int.
+     */
+    private static function shortest(float $val): string
+    {
+        $mag = abs($val);
+        $digits = '';
+        $scale = 0;
+
+        for ($prec = 0; 17 > $prec; $prec++) {
+            [$head, $exp] = explode('e', sprintf('%.' . $prec . 'e', $mag));
+            $digits = preg_replace('/\D/', '', $head);
+            $scale = (int) $exp - $prec;
+
+            // No decimal point in the text, so the locale has no say in it.
+            $read = (float) ($digits . 'e' . $scale);
+            if ($read === $mag) {
+                break;
+            }
+            // The nearest text of this length is not always one that reads
+            // back: the doubles below a power of two lie closer than those
+            // above it, so the text one step the other way may.
+            $near = self::step($digits, $read < $mag ? 1 : -1);
+            if ((float) ($near . 'e' . $scale) === $mag) {
+                $digits = $near;
+                break;
+            }
+        }
+
+        $point = $scale + strlen($digits);
+        $digits = rtrim($digits, '0');
+        $count = strlen($digits);
+
+        if ($count <= $point && 21 >= $point) {
+            $out = $digits . str_repeat('0', $point - $count);
+        } elseif (0 < $point && 21 >= $point) {
+            $out = substr($digits, 0, $point) . '.' . substr($digits, $point);
+        } elseif (-6 < $point && 0 >= $point) {
+            $out = '0.' . str_repeat('0', -$point) . $digits;
+        } else {
+            $out = $digits[0] . (1 < $count ? '.' . substr($digits, 1) : '')
+                . (1 > $point ? 'e-' : 'e+') . abs($point - 1);
+        }
+
+        return (0 > $val ? '-' : '') . $out;
+    }
+
     /** Render a number the same way in every port: 5.0 prints as 5. */
     public static function numstr($val): string
     {
@@ -186,7 +250,7 @@ final class Util
             if ($val === floor($val) && abs($val) < 9007199254740992.0) {
                 return (string) (int) $val;
             }
-            return rtrim(rtrim(sprintf('%.17g', $val), '0'), '.');
+            return self::shortest($val);
         }
 
         return (string) $val;

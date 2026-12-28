@@ -257,6 +257,42 @@ object Main:
     if want != Util.deepequal(a, b) then
       throw IllegalStateException(s"omni: deepequal($what) should be $want")
 
+  // JSON spells a number one way: an optional '-', a whole part with no
+  // leading zero, an optional fraction, an optional exponent. toDouble reads
+  // more than that, so the texts it would take are named here.
+  def checknumbergrammar(): Unit =
+    val taken = List(
+      "+1", "01", "-01", "1.", ".5", "-.5", "+.5", "1.e5", "00", "-00", "0.", "1e", "1e+", "-",
+      "+", ".", "--1", "0x10", "1_0", "1-2", "1.2.3", "1e1.5", "1.5.", "Infinity", "-Infinity",
+      "NaN", "1d", "1f", "0x1p3", "\u0663", "1\u0663"
+    ).filter(text => scala.util.Try(Json.parse(s"[$text]")).isSuccess)
+    if taken.nonEmpty then
+      throw IllegalStateException("omni: read as a number: " + taken.mkString(" "))
+
+    val read = List(
+      "0" -> 0.0,
+      "-0" -> -0.0,
+      "10" -> 10.0,
+      "1.5" -> 1.5,
+      "-2.25" -> -2.25,
+      "0.5" -> 0.5,
+      "1e5" -> 100000.0,
+      "1E+5" -> 100000.0,
+      "1e05" -> 100000.0,
+      "-1.25e-3" -> -0.00125,
+      "0e0" -> 0.0,
+      "0.0e-0" -> 0.0,
+      "1.0" -> 1.0,
+      "123456.789" -> 123456.789,
+      ("1." + "0" * 70) -> 1.0,
+      ("0." + "0" * 69 + "1") -> 1e-70,
+      "1e999" -> Double.PositiveInfinity
+    )
+    for (text, want) <- read do
+      Json.parse(s"[$text]") match
+        case Json.JList(List(Json.Num(got))) if got.equals(want) => ()
+        case other => throw IllegalStateException(s"omni: [$text] was read as $other")
+
   /** deepequal is structural, not IEEE: NaN equals NaN, at the top level
     * and inside nodes, so a subject that returns NaN can still be pinned
     * by a spec. spec/fib.json is the only suite, it is JSON, and JSON has
@@ -314,6 +350,7 @@ object Main:
     testcase("an empty-string match leaf is not a wildcard") { expectfail("emptystr", FIBINFO) }
     testcase("reports entry index and id") { checkmessage() }
     testcase("deepequal matches NaN with NaN, structurally") { checknan() }
+    testcase("parse: a number is spelled as JSON spells it") { checknumbergrammar() }
 
     testcase("rejects an unsupported spec version") {
       expectmakerunnerfail(

@@ -234,12 +234,36 @@ local function parselist(text, pos)
   end
 end
 
+-- Whether span is a number as JSON spells one: an optional '-', a whole part
+-- with no leading zero, an optional fraction, an optional exponent. tonumber
+-- also reads '+1', '01' and '.5', so it is not asked.
+local function isjsonnumber(span)
+  local whole, rest = span:match('^%-?([0-9]+)(.*)$')
+  if nil == whole or ('0' == whole:sub(1, 1) and 1 < #whole) then
+    return false
+  end
+  rest = rest:gsub('^%.[0-9]+', '', 1)
+  rest = rest:gsub('^[eE][-+]?[0-9]+', '', 1)
+  return '' == rest
+end
+
 local function parsenumber(text, pos)
-  local span = text:match('^[-+]?[0-9]*%.?[0-9]+[eE]?[-+]?[0-9]*', pos)
+  local span = text:match('^[-+.0-9eE]+', pos)
   if nil == span then
     error('omni: bad JSON number at ' .. pos, 0)
   end
-  local value = tonumber(span)
+  -- The number must be the whole of the scanned run: `1-2` scans as one
+  -- token, and reading only its head would accept malformed JSON.
+  if not isjsonnumber(span) then
+    error('omni: bad JSON number [' .. span .. '] at ' .. pos, 0)
+  end
+
+  -- tonumber reads the decimal point of the process's locale, and JSON's is
+  -- always '.', so tonumber is handed the locale's own in its place.
+  local point = string.format('%.1f', 0.5):sub(2, -2)
+  local value = tonumber((span:gsub('%.', function()
+    return point
+  end, 1)))
   if nil == value then
     error('omni: bad JSON number [' .. span .. '] at ' .. pos, 0)
   end

@@ -211,16 +211,49 @@ object Json:
 
       throw OmniError("omni: unterminated JSON string")
 
+    // The index after the ASCII digits at span(from).
+    private def digitsend(span: String, from: Int): Int =
+      var at = from
+      while at < span.length && span(at) >= '0' && span(at) <= '9' do at += 1
+      at
+
+    // Whether span is a number as JSON spells one: an optional '-', a whole
+    // part with no leading zero, an optional fraction, an optional exponent.
+    // toDouble also reads "+1", "01", "1." and ".5", so it is not asked.
+    private def isjsonnumber(span: String): Boolean =
+      var at = 0
+
+      if at < span.length && span(at) == '-' then at += 1
+
+      var end = digitsend(span, at)
+      if end == at || (span(at) == '0' && 1 < end - at) then return false
+      at = end
+
+      if at < span.length && span(at) == '.' then
+        end = digitsend(span, at + 1)
+        if end == at + 1 then return false
+        at = end
+
+      if at < span.length && (span(at) == 'e' || span(at) == 'E') then
+        at += 1
+        if at < span.length && (span(at) == '-' || span(at) == '+') then at += 1
+        end = digitsend(span, at)
+        if end == at then return false
+        at = end
+
+      at == span.length
+
     def numval(): Json =
       val start = pos
-
-      if !done && (text(pos) == '-' || text(pos) == '+') then pos += 1
 
       while !done && (text(pos).isDigit || text(pos) == '.' || text(pos) == 'e' ||
           text(pos) == 'E' || text(pos) == '-' || text(pos) == '+')
       do pos += 1
 
+      // The number must be the whole of the scanned run: `1-2` scans as one
+      // token, and reading only its head would accept malformed JSON.
       val span = text.substring(start, pos)
+      if !isjsonnumber(span) then throw OmniError(s"omni: bad JSON number [$span] at $start")
       span.toDoubleOption match
         case Some(value) => Json.Num(value)
         case None        => throw OmniError(s"omni: bad JSON number [$span] at $start")

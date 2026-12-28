@@ -257,12 +257,55 @@ public final class Json {
       throw new JsonError("omni: unterminated JSON string");
     }
 
+    // The index after the ASCII digits at span[at].
+    static int digitsend(String span, int at) {
+      while (at < span.length() && '0' <= span.charAt(at) && '9' >= span.charAt(at)) {
+        at++;
+      }
+      return at;
+    }
+
+    // Whether span is a number as JSON spells one: an optional '-', a whole
+    // part with no leading zero, an optional fraction, an optional exponent.
+    // Double.valueOf also reads "+1", "01", "1." and ".5", so it is not asked.
+    static boolean isjsonnumber(String span) {
+      int at = 0;
+
+      if (at < span.length() && '-' == span.charAt(at)) {
+        at++;
+      }
+
+      int end = digitsend(span, at);
+      if (end == at || ('0' == span.charAt(at) && 1 < end - at)) {
+        return false;
+      }
+      at = end;
+
+      if (at < span.length() && '.' == span.charAt(at)) {
+        end = digitsend(span, at + 1);
+        if (end == at + 1) {
+          return false;
+        }
+        at = end;
+      }
+
+      if (at < span.length() && ('e' == span.charAt(at) || 'E' == span.charAt(at))) {
+        at++;
+        if (at < span.length() && ('-' == span.charAt(at) || '+' == span.charAt(at))) {
+          at++;
+        }
+        end = digitsend(span, at);
+        if (end == at) {
+          return false;
+        }
+        at = end;
+      }
+
+      return at == span.length();
+    }
+
     Double num() {
       int start = pos;
-
-      if (pos < text.length() && ('-' == text.charAt(pos) || '+' == text.charAt(pos))) {
-        pos++;
-      }
 
       while (pos < text.length()) {
         char c = text.charAt(pos);
@@ -273,7 +316,12 @@ public final class Json {
         }
       }
 
+      // The number must be the whole of the scanned run: `1-2` scans as one
+      // token, and reading only its head would accept malformed JSON.
       String span = text.substring(start, pos);
+      if (!isjsonnumber(span)) {
+        throw new JsonError("omni: bad JSON number [" + span + "] at " + start);
+      }
       try {
         return Double.valueOf(span);
       } catch (NumberFormatException err) {

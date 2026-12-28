@@ -4,6 +4,7 @@ build:
 
 test:
 	prove -Ilib -It t/
+	../tools/comma_locale.sh prove -Ilib -It t/fib.t
 
 clean:
 

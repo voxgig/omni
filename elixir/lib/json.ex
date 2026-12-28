@@ -129,9 +129,21 @@ defmodule Voxgig.Omni.Json do
 
   defp parse_hex4(_), do: raise("omni: bad JSON unicode escape")
 
+  # A number as JSON spells one: an optional '-', a whole part with no leading
+  # zero, an optional fraction, an optional exponent. Float.parse also reads
+  # "+1" and "01", so it is not asked.
+  defp jsonnumber?(span),
+    do: Regex.match?(~r/\A-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?\z/, span)
+
   defp parse_number(text) do
     {span, rest} = take_number(text, [])
     span = span |> Enum.reverse() |> IO.iodata_to_binary()
+
+    # The number must be the whole of the scanned run: `1-2` scans as one
+    # token, and reading only its head would accept malformed JSON.
+    if not jsonnumber?(span) do
+      raise "omni: bad JSON number [#{span}]"
+    end
 
     case Float.parse(span) do
       {value, ""} -> {value, rest}

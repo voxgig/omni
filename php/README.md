@@ -39,3 +39,7 @@ needs no composer install.
   the same PHP value. This is the one spec distinction the PHP port cannot
   make; see `DOCS.md`, per-port variance.
 - Absence is the `Voxgig\Omni\Absent` singleton.
+- A number is written with `.`, in the fewest digits that read back,
+  whatever the process's locale. `make test` runs the suite a second time
+  in a locale with a decimal comma, which `tools/comma_locale.sh` builds
+  where the system has none.
