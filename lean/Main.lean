@@ -391,6 +391,19 @@ def testNumStr : Except String Unit := do
   unless "[0.1,1e-7,1e+21]" == list do
     throw s!"omni: a list of numbers was written as {list}"
 
+/-- `spec` is test/exponent.json as `loadspec` read it: numbers whose exponent
+is further out than a double goes, which read as zero or as past the range. -/
+def testFarExponent (spec : Except String Json) : Except String Unit := do
+  let spec ← spec
+  let want := "[null,null,0,0,0,null,0,0,null,0,null,100000,100,\"1e4294967296\"]"
+  let got := jsonstr (some spec)
+  unless want == got do
+    throw s!"omni: test/exponent.json was read as {got}"
+  for text in ["[6e191089009e+13E.]", "[091e1201]", "[-0070900E691]", "[01E-99999999999]",
+      "[1.e99999999999]"] do
+    if let .ok _ := parse text then
+      throw s!"omni: {text} is not JSON and must be refused"
+
 def hassubstr (text sub : String) : Bool := 1 < (text.splitOn sub).length
 
 /-- `spec` is test/unicode.json as `loadspec` read it. -/
@@ -594,6 +607,15 @@ def main (argv : List String) : IO UInt32 := do
     try Except.ok <$> loadspec "test/unicode.json" catch err => pure (.error (toString err))
   run "parse: an escaped surrogate pair is the literal character" (testUnicodePair unicodespec)
   run "parse: a lone surrogate escape is refused" testUnicodeLone
+
+  -- Read at run time, from a file, so that the time taken is this run's.
+  let start ← IO.monoMsNow
+  let exponentspec ←
+    try Except.ok <$> loadspec "test/exponent.json" catch err => pure (.error (toString err))
+  let took := (← IO.monoMsNow) - start
+  run "parse: an exponent far out is zero, or past the range" (testFarExponent exponentspec)
+  run "parse: an exponent far out is read at once"
+    (if took < 5000 then pure () else throw s!"omni: test/exponent.json took {took} ms to read")
 
   let extpack ← makeRunner (← specfile "ext.json") (fibprovider 0.0) "fib"
 

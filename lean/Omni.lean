@@ -1176,9 +1176,53 @@ private partial def combineSurrogates (chars : List Char) (out : String) : Excep
   | '\\' :: ch :: rest => combineSurrogates rest ((out.push '\\').push ch)
   | ch :: rest => combineSurrogates rest (out.push ch)
 
+/-- A number whose exponent is further out than its digits could bring back
+is zero, or past the double range, whatever the digits. `Json.parse` raises
+ten to the exponent before it looks: that takes seconds at nine digits, and
+past 2^32 it stops the process. Such an exponent is handed on as the nearest
+one that still reads the same, and the digits before it as they are. -/
+private partial def boundExponents (chars : List Char) (instr : Bool) (out : String) : String :=
+  match chars with
+  | [] => out
+  | '\\' :: ch :: rest =>
+    if instr then boundExponents rest instr ((out.push '\\').push ch)
+    else boundExponents (ch :: rest) instr (out.push '\\')
+  | '"' :: rest => boundExponents rest (!instr) (out.push '"')
+  | ch :: rest =>
+    if instr || !ch.isDigit then boundExponents rest instr (out.push ch)
+    else
+      let (whole, afterwhole) := (ch :: rest).span Char.isDigit
+      let (frac, afterfrac) :=
+        match afterwhole with
+        | '.' :: more =>
+          let (digits, tail) := more.span Char.isDigit
+          ('.' :: digits, tail)
+        | _ => ([], afterwhole)
+      let mantissa := whole ++ frac
+      let (mark, aftermark) :=
+        match afterfrac with
+        | 'e' :: more => (['e'], more)
+        | 'E' :: more => (['E'], more)
+        | _ => ([], afterfrac)
+      let (sign, aftersign) :=
+        match aftermark with
+        | '-' :: more => (['-'], more)
+        | '+' :: more => (['+'], more)
+        | _ => ([], aftermark)
+      let (power, afterpower) := aftersign.span Char.isDigit
+      if mark.isEmpty || power.isEmpty then
+        boundExponents afterfrac instr (out ++ String.mk mantissa)
+      else
+        -- Compared as text: an exponent's digits may run to any length.
+        let size := String.mk (power.dropWhile (· == '0'))
+        let limit := toString (mantissa.length + 400)
+        let far := limit.length < size.length || (limit.length == size.length && limit < size)
+        let near := if far then limit.toList else power
+        boundExponents afterpower instr (out ++ String.mk (mantissa ++ mark ++ sign ++ near))
+
 /-- Parse JSON text, with escaped surrogate pairs read as JSON.parse reads them. -/
 def parse (text : String) : Except String Json :=
-  combineSurrogates text.toList "" >>= Json.parse
+  combineSurrogates (boundExponents text.toList false "").toList "" >>= Json.parse
 
 /-- Load a spec: a path to a JSON file. -/
 def loadspec (path : String) : IO Json := do
