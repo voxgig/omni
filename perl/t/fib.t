@@ -308,7 +308,9 @@ subtest 'deepequal: NaN equals NaN, structurally' => sub {
 
 # tools/comma_locale.sh runs this file a second time, in the locale it sets,
 # and names that locale's decimal point, so one that did not load is a
-# failure here. Only this subtest adopts it.
+# failure here. Only this subtest adopts it. The locale's own library is
+# asked for the point, not sprintf: outside `use locale` perl 5.38 writes
+# an adopted locale's comma and perl 5.42 does not.
 subtest q{numstr: a number's text is JavaScript's, in any locale} => sub {
     my $inf   = 9**9**9;
     my @cases = (
@@ -343,8 +345,7 @@ subtest q{numstr: a number's text is JavaScript's, in any locale} => sub {
     my $was = POSIX::setlocale( POSIX::LC_ALL() );
     if ( defined $point ) {
         POSIX::setlocale( POSIX::LC_ALL(), q{} );
-        my $half = 0.5;
-        is( substr( sprintf( '%.1f', $half ), 1, -1 ), $point, 'the decimal point is the one this run asks for' );
+        is( POSIX::localeconv()->{decimal_point}, $point, 'the decimal point is the one this run asks for' );
     }
 
     for my $case (@cases) {
