@@ -815,20 +815,63 @@ static int parse_word(omni_parser *parser, const char *word) {
   return 1;
 }
 
+/* Counts the digits at text[at], and returns the index after them. */
+static size_t num_digits(const char *text, size_t len, size_t at) {
+  while (at < len && '0' <= text[at] && '9' >= text[at]) {
+    at++;
+  }
+  return at;
+}
+
+/* Whether text is a number as JSON spells one: an optional '-', a whole part
+ * with no leading zero, an optional fraction, an optional exponent. strtod
+ * also reads "+1", "01", "1." and ".5", so it is not asked. */
+static int num_isjson(const char *text, size_t len) {
+  size_t at = 0;
+  size_t end;
+
+  if (at < len && '-' == text[at]) {
+    at++;
+  }
+
+  end = num_digits(text, len, at);
+  if (end == at || ('0' == text[at] && 1 < end - at)) {
+    return 0;
+  }
+  at = end;
+
+  if (at < len && '.' == text[at]) {
+    end = num_digits(text, len, at + 1);
+    if (end == at + 1) {
+      return 0;
+    }
+    at = end;
+  }
+
+  if (at < len && ('e' == text[at] || 'E' == text[at])) {
+    at++;
+    if (at < len && ('-' == text[at] || '+' == text[at])) {
+      at++;
+    }
+    end = num_digits(text, len, at);
+    if (end == at) {
+      return 0;
+    }
+    at = end;
+  }
+
+  return at == len;
+}
+
 static omni_json *parse_num(omni_parser *parser) {
   size_t start = parser->pos;
-  char text[64];
-  char local[80];
+  char fixed[80];
+  char *local = fixed;
   const char *point;
   const char *dot;
   char *end;
   size_t len;
   double val;
-
-  if (parser->pos < parser->len &&
-      ('-' == parser->text[parser->pos] || '+' == parser->text[parser->pos])) {
-    parser->pos++;
-  }
 
   while (parser->pos < parser->len) {
     char ch = parser->text[parser->pos];
@@ -840,31 +883,37 @@ static omni_json *parse_num(omni_parser *parser) {
     }
   }
 
+  /* The number must be exactly the scanned run: `1-2` scans as one token,
+   * and reading only its head would accept malformed JSON. */
   len = parser->pos - start;
-  if (0 == len || len >= sizeof(text)) {
+  if (!num_isjson(parser->text + start, len)) {
     parse_error(parser, "bad number");
     return NULL;
   }
 
-  memcpy(text, parser->text + start, len);
-  text[len] = '\0';
-
   /* strtod reads the decimal point of the process's locale, and JSON's is
    * always '.', so strtod is handed the locale's own in its place. */
   point = localeconv()->decimal_point;
-  dot = strchr(text, '.');
-  if (NULL == dot || NULL == point || '\0' == point[0] || sizeof(local) <= len + strlen(point)) {
-    strcpy(local, text);
-  } else {
-    size_t head = (size_t)(dot - text);
-    memcpy(local, text, head);
+  if (NULL == point || '\0' == point[0]) {
+    point = ".";
+  }
+  if (sizeof(fixed) < len + strlen(point) + 1) {
+    local = (char *)omni_pool_alloc(parser->pool, len + strlen(point) + 1);
+    if (NULL == local) {
+      parse_error(parser, "out of memory");
+      return NULL;
+    }
+  }
+  memcpy(local, parser->text + start, len);
+  local[len] = '\0';
+  dot = (const char *)memchr(parser->text + start, '.', len);
+  if (NULL != dot) {
+    size_t head = (size_t)(dot - (parser->text + start));
     strcpy(local + head, point);
-    strcat(local, dot + 1);
+    memcpy(local + head + strlen(point), dot + 1, len - head - 1);
+    local[len + strlen(point) - 1] = '\0';
   }
 
-  /* The number must consume exactly the scanned run: `1-2` scans as one
-   * token, strtod stops at the `-`, and the remainder is garbage, not a
-   * number. Silently keeping the prefix would accept malformed JSON. */
   end = NULL;
   val = strtod(local, &end);
   if (end != local + strlen(local)) {

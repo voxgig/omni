@@ -16,9 +16,9 @@ ports the live-object fixes to every port where they apply, and
 voxgig/omni#56 makes the struct compat provider delegate to its SDK; both
 change shipped code, and neither is in a release yet. Register 4.21 and
 4.22, added on 2026-12-25, change shipped code in c, cpp and swift
-(voxgig/omni#85, voxgig/omni#84), and are unreleased too. Register 4.23,
-added on 2026-12-28, changes how the ports its row names write a number
-(voxgig/omni#87), and is unreleased as well.
+(voxgig/omni#85, voxgig/omni#84), and are unreleased too. Register 4.23 and
+4.24, added on 2026-12-28, change how the ports each row names write and
+read a number (voxgig/omni#87, voxgig/omni#88), and are unreleased as well.
 Every omni PR through
 #80 is merged. (No `main`
 hash here on purpose: this file is the starting point for the next session, and

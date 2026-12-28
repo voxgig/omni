@@ -411,12 +411,55 @@ class Json {
     }
   }
 
+  // The index after the digits at span[at].
+  static size_t digitsend(const std::string& span, size_t at) {
+    while (at < span.size() && '0' <= span[at] && '9' >= span[at]) {
+      at++;
+    }
+    return at;
+  }
+
+  // Whether span is a number as JSON spells one: an optional '-', a whole
+  // part with no leading zero, an optional fraction, an optional exponent.
+  // strtod also reads "+1", "01", "1." and ".5", so it is not asked.
+  static bool isjsonnumber(const std::string& span) {
+    size_t at = 0;
+
+    if (at < span.size() && '-' == span[at]) {
+      at++;
+    }
+
+    size_t end = digitsend(span, at);
+    if (end == at || ('0' == span[at] && 1 < end - at)) {
+      return false;
+    }
+    at = end;
+
+    if (at < span.size() && '.' == span[at]) {
+      end = digitsend(span, at + 1);
+      if (end == at + 1) {
+        return false;
+      }
+      at = end;
+    }
+
+    if (at < span.size() && ('e' == span[at] || 'E' == span[at])) {
+      at++;
+      if (at < span.size() && ('-' == span[at] || '+' == span[at])) {
+        at++;
+      }
+      end = digitsend(span, at);
+      if (end == at) {
+        return false;
+      }
+      at = end;
+    }
+
+    return at == span.size();
+  }
+
   static Json parsenum(const std::string& text, size_t& pos) {
     size_t start = pos;
-
-    if (pos < text.size() && ('-' == text[pos] || '+' == text[pos])) {
-      pos++;
-    }
 
     while (pos < text.size()) {
       char ch = text[pos];
@@ -428,7 +471,13 @@ class Json {
       }
     }
 
+    // The number must be the whole of the scanned run: `1-2` scans as one
+    // token, and reading only its head would accept malformed JSON.
     std::string span = text.substr(start, pos - start);
+    if (!isjsonnumber(span)) {
+      throw std::runtime_error("omni: bad JSON number [" + span + "] at " +
+                               std::to_string(start));
+    }
 
     // strtod reads the decimal point of the process's locale, and JSON's is
     // always '.', so strtod is handed the locale's own in its place.
@@ -439,11 +488,9 @@ class Json {
       local.replace(dot, 1, point);
     }
 
-    // The number must be the whole of the scanned run: `1-2` scans as one
-    // token, and strtod stops at the `-`.
     char* end = nullptr;
     double val = std::strtod(local.c_str(), &end);
-    if (local.empty() || end != local.c_str() + local.size()) {
+    if (end != local.c_str() + local.size()) {
       throw std::runtime_error("omni: bad JSON number [" + span + "] at " +
                                std::to_string(start));
     }

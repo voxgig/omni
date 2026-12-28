@@ -1008,6 +1008,76 @@ static void numbertext(void) {
   }
 }
 
+/* JSON spells a number one way: an optional '-', a whole part with no
+ * leading zero, an optional fraction, an optional exponent. strtod reads
+ * more than that, so the texts it would take are named here. */
+static void numbergrammar(void) {
+  const char *label = "parse: a number is spelled as JSON spells it";
+  static const char *refused[] = {
+      "+1",  "01",  "-01", "1.",   ".5",    "-.5",   "+.5",      "1.e5",      "00",
+      "-00", "0.",  "1e",  "1e+",  "-",     "+",     ".",        "--1",       "0x10",
+      "1_0", "1-2", "1.2.3", "1e1.5", "1.5.", "Infinity", "-Infinity", "NaN", "\xd9\xa3",
+  };
+  static const struct {
+    const char *text;
+    const char *written;
+  } read[] = {
+      {"0", "0"},
+      {"-0", "0"},
+      {"10", "10"},
+      {"1.5", "1.5"},
+      {"-2.25", "-2.25"},
+      {"0.5", "0.5"},
+      {"1e5", "100000"},
+      {"1E+5", "100000"},
+      {"1e05", "100000"},
+      {"-1.25e-3", "-0.00125"},
+      {"0e0", "0"},
+      {"0.0e-0", "0"},
+      {"1.0", "1"},
+      {"123456.789", "123456.789"},
+      /* No shorter than the buffer a number was once copied into. */
+      {"1.0000000000000000000000000000000000000000000000000000000000000000000000", "1"},
+      {"0.0000000000000000000000000000000000000000000000000000000000000000000001", "1e-70"},
+  };
+  char json[128];
+  char taken[512];
+  size_t index;
+
+  if (wanted(label)) {
+    const char *bad = NULL;
+
+    taken[0] = '\0';
+    for (index = 0; index < sizeof(refused) / sizeof(refused[0]); index++) {
+      char *err = NULL;
+      snprintf(json, sizeof(json), "[%s]", refused[index]);
+      if (NULL != omni_parse(POOL, json, &err)) {
+        strcat(taken, " ");
+        strcat(taken, refused[index]);
+      }
+    }
+    if ('\0' != taken[0]) {
+      bad = said("omni: read as a number:", taken, "", "");
+    }
+
+    for (index = 0; NULL == bad && index < sizeof(read) / sizeof(read[0]); index++) {
+      char *err = NULL;
+      char want[128];
+      omni_json *list;
+
+      snprintf(json, sizeof(json), "[%s]", read[index].text);
+      snprintf(want, sizeof(want), "[%s]", read[index].written);
+      list = omni_parse(POOL, json, &err);
+      if (NULL == list) {
+        bad = said(json, ": ", err, "");
+      } else if (0 != strcmp(want, omni_jsonstr(POOL, list))) {
+        bad = said("omni: ", json, " was read as ", omni_jsonstr(POOL, list));
+      }
+    }
+    report(label, NULL != bad, bad);
+  }
+}
+
 /* ---- capabilities (spec/ext.json) --------------------------------- */
 
 /* The ctxargs subject: the context comes first, and must arrive
@@ -1396,6 +1466,7 @@ int main(int argc, char **argv) {
   nanequality();
   unicodeescapes();
   numbertext();
+  numbergrammar();
   extsuite();
   livesuite();
 
