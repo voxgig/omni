@@ -23,7 +23,7 @@ fibindex :: Json -> IO Int
 fibindex value = case asnum value of
   Nothing -> throwIO (FibError ("fib: not a number: " ++ stringify value))
   Just num
-    | num /= fromIntegral (truncate num :: Int) ->
+    | num /= fromIntegral (truncate num :: Integer) ->
         throwIO (FibError ("fib: non-integer index: " ++ stringify value))
     | num < 0 -> throwIO (FibError ("fib: negative index: " ++ stringify value))
     | otherwise -> pure (truncate num)

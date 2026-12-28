@@ -8,6 +8,7 @@ import os
 import unittest
 
 from voxgig_omni import OmniError, deepequal, makeRunner
+from voxgig_omni.util import jsonstr, numstr
 
 try:
     from .fib import fib, fibinfo, fibrange, fibseq
@@ -315,6 +316,46 @@ class TestDeepEqual(unittest.TestCase):
         self.assertFalse(deepequal(NAN1, 1.0))
         self.assertFalse(deepequal(True, 1))
         self.assertFalse(deepequal(1, 2))
+
+
+class TestNumStr(unittest.TestCase):
+    """A number's text is JavaScript's String(val), which the canonical writes."""
+
+    def test_a_numbers_text_is_javascripts(self):
+        for val, want in [
+            (0.1, '0.1'),
+            (1.5, '1.5'),
+            (-2.25, '-2.25'),
+            (0.1 + 0.2, '0.30000000000000004'),
+            (123456.789, '123456.789'),
+            (12345678.9, '12345678.9'),
+            (0.05, '0.05'),
+            (0.000001, '0.000001'),
+            (1e-7, '1e-7'),
+            (-1.5e-10, '-1.5e-10'),
+            (1e21, '1e+21'),
+            (1e23, '1e+23'),
+            (-1e30, '-1e+30'),
+            (123456789012345680000.0, '123456789012345680000'),
+            (999999999999999900000.0, '999999999999999900000'),
+            (9007199254740992.0, '9007199254740992'),
+            (9007199254740994.0, '9007199254740994'),
+            (5e-324, '5e-324'),
+            (1e-323, '1e-323'),
+            (1.7976931348623157e308, '1.7976931348623157e+308'),
+            (7.120236347223045e-307, '7.120236347223045e-307'),
+            # A tie between the nearest texts: the even one.
+            (2.9802322387695312e-8, '2.9802322387695312e-8'),
+            (1000000000000000.25, '1000000000000000.2'),
+            (5.0, '5'),
+            (-0.0, '0'),
+            (float('inf'), 'null'),
+            (float('-inf'), 'null'),
+            (NAN1, 'null'),
+        ]:
+            self.assertEqual(numstr(val), want)
+
+        self.assertEqual(jsonstr([0.1, 1e-7, 1e21, -1.5e300]), '[0.1,1e-7,1e+21,-1.5e+300]')
 
 
 if __name__ == '__main__':

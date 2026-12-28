@@ -61,7 +61,36 @@ object Util:
     if value.isNaN || value.isInfinite then "null"
     else if value == value.toLong.toDouble && math.abs(value) < 9007199254740992.0 then
       value.toLong.toString
-    else value.toString
+    else jsnum(value)
+
+  // The fewest digits that read back, laid out as JavaScript's String(val)
+  // lays them out. Double.toString has a layout of its own, and writes the
+  // smallest double as 4.9E-324.
+  private def jsnum(value: Double): String =
+    val mag = math.abs(value)
+    val exact = java.math.BigDecimal(mag)
+
+    def search(places: Int): java.math.BigDecimal =
+      val near = exact.round(java.math.MathContext(places, java.math.RoundingMode.HALF_EVEN))
+      // The doubles below a power of two lie closer than those above it, so
+      // the text one step the other way may read back where the nearest does not.
+      val other = if near.compareTo(exact) < 0 then near.add(near.ulp) else near.subtract(near.ulp)
+      if mag == near.doubleValue || 17 <= places then near
+      else if mag == other.doubleValue then other
+      else search(places + 1)
+
+    val near = search(1).stripTrailingZeros
+    val digits = near.unscaledValue.toString
+    val count = digits.length
+    val point = count - near.scale
+    val sign = if value < 0 then "-" else ""
+
+    if count <= point && point <= 21 then sign + digits + "0" * (point - count)
+    else if 0 < point && point <= 21 then sign + digits.take(point) + "." + digits.drop(point)
+    else if -6 < point && point <= 0 then sign + "0." + "0" * -point + digits
+    else
+      val head = digits.take(1) + (if 1 < count then "." + digits.drop(1) else "")
+      sign + head + (if point < 1 then "e-" else "e+") + math.abs(point - 1)
 
   /** Render a string as a JSON string literal. */
   def quote(value: String): String =

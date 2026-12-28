@@ -128,7 +128,46 @@ defmodule Voxgig.Omni.Util do
         Integer.to_string(trunc(asfloat))
 
       true ->
-        Float.to_string(asfloat)
+        jsnum(asfloat)
+    end
+  end
+
+  # Float.to_string gives the fewest digits that read back, laid out as 1.0e-7
+  # and 1.0e21: JavaScript's String(val) lays the same digits out its own way.
+  defp jsnum(val) do
+    {mantissa, exp} =
+      case String.split(Float.to_string(abs(val)), "e") do
+        [mantissa, exp] -> {mantissa, String.to_integer(exp)}
+        [mantissa] -> {mantissa, 0}
+      end
+
+    {whole, frac} =
+      case String.split(mantissa, ".") do
+        [whole, frac] -> {whole, frac}
+        [whole] -> {whole, ""}
+      end
+
+    all = whole <> frac
+    digits = String.trim_leading(all, "0")
+    point = byte_size(whole) + exp - (byte_size(all) - byte_size(digits))
+    digits = String.trim_trailing(digits, "0")
+    count = byte_size(digits)
+    sign = if val < 0, do: "-", else: ""
+
+    cond do
+      count <= point and point <= 21 ->
+        sign <> digits <> String.duplicate("0", point - count)
+
+      0 < point and point <= 21 ->
+        sign <> binary_part(digits, 0, point) <> "." <> binary_part(digits, point, count - point)
+
+      -6 < point and point <= 0 ->
+        sign <> "0." <> String.duplicate("0", -point) <> digits
+
+      true ->
+        rest = if 1 < count, do: "." <> binary_part(digits, 1, count - 1), else: ""
+        mark = if point < 1, do: "e-", else: "e+"
+        sign <> binary_part(digits, 0, 1) <> rest <> mark <> Integer.to_string(abs(point - 1))
     end
   end
 

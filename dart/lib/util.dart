@@ -159,7 +159,9 @@ String numstr(num val) {
     return asdouble.toInt().toString();
   }
 
-  return asdouble.toString();
+  // Dart's text is JavaScript's, but for the '.0' that ends a whole number.
+  final text = asdouble.toString();
+  return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
 }
 
 /// Render a string as a JSON string literal.

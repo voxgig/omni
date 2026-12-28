@@ -90,7 +90,67 @@ pub fn numstr(val: f64) -> String {
     if val == val.trunc() && val.abs() < 9007199254740992.0 {
         return format!("{}", val as i64);
     }
-    format!("{}", val)
+    jsnum(val)
+}
+
+/// The fewest digits that read back as `mag`, and where the point falls among
+/// them. Rust's own shortest text takes the larger of two that are equally
+/// near, where JavaScript takes the even one, and `{:.N e}` rounds to even.
+fn shortest(mag: f64) -> (String, i32) {
+    let read = |mant: u64, scale: i32| format!("{}e{}", mant, scale).parse::<f64>().unwrap_or(f64::NAN);
+    let mut mant = 0u64;
+    let mut scale = 0i32;
+
+    for prec in 0..17usize {
+        let text = format!("{:.*e}", prec, mag);
+        let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
+        mant = mantissa
+            .bytes()
+            .filter(u8::is_ascii_digit)
+            .fold(0, |sum, digit| sum * 10 + u64::from(digit - b'0'));
+        scale = exp.parse::<i32>().unwrap_or(0) - prec as i32;
+
+        let got = read(mant, scale);
+        if got == mag {
+            break;
+        }
+        // The doubles below a power of two lie closer than those above it, so
+        // the text one step the other way may read back where the nearest does not.
+        let other = if got < mag { mant + 1 } else { mant - 1 };
+        if read(other, scale) == mag {
+            mant = other;
+            break;
+        }
+    }
+
+    let digits = mant.to_string();
+    let point = scale + digits.len() as i32;
+    (digits.trim_end_matches('0').to_string(), point)
+}
+
+/// Lay a number out as JavaScript's `String(val)` does.
+fn jsnum(val: f64) -> String {
+    let (digits, point) = shortest(val.abs());
+    let count = digits.len() as i32;
+    let sign = if val < 0.0 { "-" } else { "" };
+
+    if count <= point && point <= 21 {
+        return format!("{}{}{}", sign, digits, "0".repeat((point - count) as usize));
+    }
+    if 0 < point && point <= 21 {
+        let (whole, frac) = digits.split_at(point as usize);
+        return format!("{}{}.{}", sign, whole, frac);
+    }
+    if -6 < point && point <= 0 {
+        return format!("{}0.{}{}", sign, "0".repeat(-point as usize), digits);
+    }
+
+    let (head, rest) = digits.split_at(1);
+    let mark = if point < 1 { "e-" } else { "e+" };
+    if rest.is_empty() {
+        return format!("{}{}{}{}", sign, head, mark, (point - 1).abs());
+    }
+    format!("{}{}.{}{}{}", sign, head, rest, mark, (point - 1).abs())
 }
 
 /// Render a string as a JSON string literal.

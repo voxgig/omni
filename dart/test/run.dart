@@ -439,6 +439,53 @@ double payloadnan() {
   return bits.getFloat64(0, Endian.big);
 }
 
+/// A number's text is JavaScript's String(val), which the canonical writes.
+void checknumstr() {
+  final cases = <num, String>{
+    0.1: '0.1',
+    1.5: '1.5',
+    -2.25: '-2.25',
+    0.1 + 0.2: '0.30000000000000004',
+    123456.789: '123456.789',
+    12345678.9: '12345678.9',
+    0.05: '0.05',
+    0.000001: '0.000001',
+    1e-7: '1e-7',
+    -1.5e-10: '-1.5e-10',
+    1e21: '1e+21',
+    1e23: '1e+23',
+    -1e30: '-1e+30',
+    123456789012345680000.0: '123456789012345680000',
+    999999999999999900000.0: '999999999999999900000',
+    9007199254740992.0: '9007199254740992',
+    9007199254740994.0: '9007199254740994',
+    5e-324: '5e-324',
+    1e-323: '1e-323',
+    1.7976931348623157e308: '1.7976931348623157e+308',
+    7.120236347223045e-307: '7.120236347223045e-307',
+    // A tie between the nearest texts: the even one.
+    2.9802322387695312e-8: '2.9802322387695312e-8',
+    1000000000000000.25: '1000000000000000.2',
+    5.0: '5',
+    -0.0: '0',
+    double.infinity: 'null',
+    double.negativeInfinity: 'null',
+    double.nan: 'null',
+  };
+
+  cases.forEach((val, want) {
+    final got = numstr(val);
+    if (want != got) {
+      throw StateError('omni: expected $want but got $got');
+    }
+  });
+
+  final got = jsonstr([0.1, 1e-7, 1e21, -1.5e300]);
+  if ('[0.1,1e-7,1e+21,-1.5e+300]' != got) {
+    throw StateError('omni: a list of numbers was written as $got');
+  }
+}
+
 void checknan() {
   final n1 = 0.0 / 0.0;
   final n2 = payloadnan();
@@ -507,6 +554,7 @@ void main(List<String> args) {
       () => expectfail('emptystr', FIBINFO));
   testcase('reports entry index and id', checkmessage);
   testcase('deepequal is structural: NaN equals NaN', checknan);
+  testcase("numstr: a number's text is JavaScript's", checknumstr);
 
   testcase('rejects an unsupported spec version', checkunsupportedversion);
   testcase('rejects an unknown required capability', checkunknowncapability);

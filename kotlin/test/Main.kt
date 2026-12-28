@@ -20,7 +20,9 @@ import voxgig.omni.RunPack
 import voxgig.omni.Subject
 import voxgig.omni.deepequal
 import voxgig.omni.errmessage
+import voxgig.omni.jsonstr
 import voxgig.omni.makeRunner
+import voxgig.omni.numstr
 
 private var only: String? = null
 private var passcount = 0
@@ -345,6 +347,53 @@ fun checknumbergrammar() {
     }
 }
 
+/** A number's text is JavaScript's String(val), which the canonical writes. */
+fun checknumstr() {
+    val cases = listOf(
+        0.1 to "0.1",
+        1.5 to "1.5",
+        -2.25 to "-2.25",
+        0.30000000000000004 to "0.30000000000000004",
+        123456.789 to "123456.789",
+        12345678.9 to "12345678.9",
+        0.05 to "0.05",
+        0.000001 to "0.000001",
+        1e-7 to "1e-7",
+        -1.5e-10 to "-1.5e-10",
+        1e21 to "1e+21",
+        1e23 to "1e+23",
+        -1e30 to "-1e+30",
+        123456789012345680000.0 to "123456789012345680000",
+        999999999999999900000.0 to "999999999999999900000",
+        9007199254740992.0 to "9007199254740992",
+        9007199254740994.0 to "9007199254740994",
+        Double.MIN_VALUE to "5e-324",
+        2 * Double.MIN_VALUE to "1e-323",
+        1.7976931348623157e308 to "1.7976931348623157e+308",
+        7.120236347223045e-307 to "7.120236347223045e-307",
+        // A tie between the nearest texts: the even one.
+        2.9802322387695312e-8 to "2.9802322387695312e-8",
+        1000000000000000.25 to "1000000000000000.2",
+        5.0 to "5",
+        -0.0 to "0",
+        Double.POSITIVE_INFINITY to "null",
+        Double.NEGATIVE_INFINITY to "null",
+        Double.NaN to "null",
+    )
+
+    for ((value, want) in cases) {
+        val got = numstr(value)
+        if (want != got) {
+            throw IllegalStateException("omni: expected $want but got $got")
+        }
+    }
+
+    val list = jsonstr(Json.list(Json.num(0.1), Json.num(1e-7), Json.num(1e21), Json.num(-1.5e300)))
+    if ("[0.1,1e-7,1e+21,-1.5e+300]" != list) {
+        throw IllegalStateException("omni: a list of numbers was written as $list")
+    }
+}
+
 /**
  * deepequal is structural, not IEEE: NaN equals NaN, at the top level and
  * inside nodes, so a subject that returns NaN can still be pinned by a
@@ -413,6 +462,7 @@ fun main(args: Array<String>) {
     testcase("an empty-string match leaf is not a wildcard") { expectfail("emptystr", FIBINFO) }
     testcase("reports entry index and id") { checkmessage() }
     testcase("deepequal matches NaN with NaN, structurally") { checknan() }
+    testcase("numstr: a number's text is JavaScript's") { checknumstr() }
     testcase("parse: a number is spelled as JSON spells it") { checknumbergrammar() }
 
     testcase("rejects an unsupported spec version") {

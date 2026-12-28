@@ -5,6 +5,9 @@
 
 package com.voxgig.omni;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -227,8 +230,50 @@ public final class Util {
     if (val == Math.rint(val) && Math.abs(val) < 9007199254740992.0) {
       return Long.toString((long) val);
     }
-    String out = Double.toString(val);
-    return out;
+    return jsnum(val);
+  }
+
+  // The fewest digits that read back, laid out as JavaScript's String(val)
+  // lays them out. Double.toString has a layout of its own, and writes the
+  // smallest double as 4.9E-324.
+  private static String jsnum(double val) {
+    double mag = Math.abs(val);
+    BigDecimal exact = new BigDecimal(mag);
+    BigDecimal near = exact;
+
+    for (int places = 1; places <= 17; places++) {
+      near = exact.round(new MathContext(places, RoundingMode.HALF_EVEN));
+      if (mag == near.doubleValue()) {
+        break;
+      }
+      // The doubles below a power of two lie closer than those above it, so
+      // the text one step the other way may read back where the nearest does not.
+      BigDecimal other =
+          0 > near.compareTo(exact) ? near.add(near.ulp()) : near.subtract(near.ulp());
+      if (mag == other.doubleValue()) {
+        near = other;
+        break;
+      }
+    }
+
+    near = near.stripTrailingZeros();
+    String digits = near.unscaledValue().toString();
+    int count = digits.length();
+    int point = count - near.scale();
+    String sign = val < 0 ? "-" : "";
+
+    if (count <= point && point <= 21) {
+      return sign + digits + "0".repeat(point - count);
+    }
+    if (0 < point && point <= 21) {
+      return sign + digits.substring(0, point) + "." + digits.substring(point);
+    }
+    if (-6 < point && point <= 0) {
+      return sign + "0." + "0".repeat(-point) + digits;
+    }
+
+    String head = digits.substring(0, 1) + (1 < count ? "." + digits.substring(1) : "");
+    return sign + head + (point < 1 ? "e-" : "e+") + Math.abs(point - 1);
   }
 
   /** Render a string as a JSON string literal. */

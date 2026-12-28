@@ -392,6 +392,53 @@ defmodule OmniTest do
     end
   end
 
+  # A number's text is JavaScript's String(val), which the canonical writes.
+  def numstr_javascript do
+    cases = [
+      {0.1, "0.1"},
+      {1.5, "1.5"},
+      {-2.25, "-2.25"},
+      {0.1 + 0.2, "0.30000000000000004"},
+      {123_456.789, "123456.789"},
+      {12_345_678.9, "12345678.9"},
+      {0.05, "0.05"},
+      {0.000001, "0.000001"},
+      {1.0e-7, "1e-7"},
+      {-1.5e-10, "-1.5e-10"},
+      {1.0e21, "1e+21"},
+      {1.0e23, "1e+23"},
+      {-1.0e30, "-1e+30"},
+      {123_456_789_012_345_680_000.0, "123456789012345680000"},
+      {999_999_999_999_999_900_000.0, "999999999999999900000"},
+      {9_007_199_254_740_992.0, "9007199254740992"},
+      {9_007_199_254_740_994.0, "9007199254740994"},
+      {5.0e-324, "5e-324"},
+      {1.0e-323, "1e-323"},
+      {1.7976931348623157e308, "1.7976931348623157e+308"},
+      {7.120236347223045e-307, "7.120236347223045e-307"},
+      # A tie between the nearest texts: the even one.
+      {2.9802322387695312e-8, "2.9802322387695312e-8"},
+      {1_000_000_000_000_000.25, "1000000000000000.2"},
+      {5.0, "5"},
+      {-0.0, "0"},
+      {7, "7"}
+    ]
+
+    for {val, want} <- cases do
+      got = U.numstr(val)
+
+      if want != got do
+        raise "omni: expected #{want} but got #{got}"
+      end
+    end
+
+    got = U.jsonstr([0.1, 1.0e-7, 1.0e21, -1.5e300])
+
+    if "[0.1,1e-7,1e+21,-1.5e+300]" != got do
+      raise "omni: a list of numbers was written as #{got}"
+    end
+  end
+
   def unicode_pair do
     spec = Runner.loadspec("test/unicode.json")
     literal = spec["literal"]
@@ -674,6 +721,13 @@ state =
   OmniTest.testcase(
     "deepequal: NaN equals NaN (no NaN in this runtime), number regressions",
     &OmniTest.deepequal_structural/0,
+    state
+  )
+
+state =
+  OmniTest.testcase(
+    "numstr: a number's text is JavaScript's",
+    &OmniTest.numstr_javascript/0,
     state
   )
 

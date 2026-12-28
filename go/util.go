@@ -253,7 +253,41 @@ func NumStr(val float64) string {
 	if val == math.Trunc(val) && math.Abs(val) < 9007199254740992.0 {
 		return strconv.FormatInt(int64(val), 10)
 	}
-	return strconv.FormatFloat(val, 'g', -1, 64)
+	return jsnum(val)
+}
+
+// jsnum lays a number out as JavaScript's String(val) does: Go's own 'g'
+// writes 1e-07 and 9.5e+15.
+func jsnum(val float64) string {
+	text := strconv.FormatFloat(math.Abs(val), 'e', -1, 64)
+	mark := strings.IndexByte(text, 'e')
+	digits := strings.Replace(text[:mark], ".", "", 1)
+	exp, _ := strconv.Atoi(text[mark+1:])
+	point := exp + 1
+	count := len(digits)
+
+	sign := ""
+	if val < 0 {
+		sign = "-"
+	}
+
+	switch {
+	case count <= point && point <= 21:
+		return sign + digits + strings.Repeat("0", point-count)
+	case 0 < point && point <= 21:
+		return sign + digits[:point] + "." + digits[point:]
+	case -6 < point && point <= 0:
+		return sign + "0." + strings.Repeat("0", -point) + digits
+	}
+
+	mantissa := digits[:1]
+	if 1 < count {
+		mantissa += "." + digits[1:]
+	}
+	if point < 1 {
+		return sign + mantissa + "e-" + strconv.Itoa(1-point)
+	}
+	return sign + mantissa + "e+" + strconv.Itoa(point-1)
 }
 
 // Quote renders a string as a JSON string literal.

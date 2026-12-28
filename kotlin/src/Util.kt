@@ -5,6 +5,9 @@
 
 package voxgig.omni
 
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.abs
@@ -93,7 +96,49 @@ fun numstr(val_: Double): String {
     if (val_ == truncate(val_) && abs(val_) < 9007199254740992.0) {
         return val_.toLong().toString()
     }
-    return val_.toString()
+    return jsnum(val_)
+}
+
+// The fewest digits that read back, laid out as JavaScript's String(val) lays
+// them out. Double.toString has a layout of its own, and writes the smallest
+// double as 4.9E-324.
+private fun jsnum(val_: Double): String {
+    val mag = abs(val_)
+    val exact = BigDecimal(mag)
+    var near = exact
+
+    for (places in 1..17) {
+        near = exact.round(MathContext(places, RoundingMode.HALF_EVEN))
+        if (mag == near.toDouble()) {
+            break
+        }
+        // The doubles below a power of two lie closer than those above it, so
+        // the text one step the other way may read back where the nearest does not.
+        val other = if (near < exact) near.add(near.ulp()) else near.subtract(near.ulp())
+        if (mag == other.toDouble()) {
+            near = other
+            break
+        }
+    }
+
+    near = near.stripTrailingZeros()
+    val digits = near.unscaledValue().toString()
+    val count = digits.length
+    val point = count - near.scale()
+    val sign = if (val_ < 0) "-" else ""
+
+    if (count <= point && point <= 21) {
+        return sign + digits + "0".repeat(point - count)
+    }
+    if (0 < point && point <= 21) {
+        return sign + digits.substring(0, point) + "." + digits.substring(point)
+    }
+    if (-6 < point && point <= 0) {
+        return sign + "0." + "0".repeat(-point) + digits
+    }
+
+    val head = digits.substring(0, 1) + if (1 < count) "." + digits.substring(1) else ""
+    return sign + head + (if (point < 1) "e-" else "e+") + abs(point - 1)
 }
 
 /** Render a string as a JSON string literal. */
