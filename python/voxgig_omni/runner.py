@@ -59,11 +59,23 @@ class OmniError(AssertionError):
         self.entry = entry
 
 
+# From this magnitude up a whole number rounds to a double that is not finite.
+PASTRANGE = 2**1024 - 2**970
+
+
+def _whole(text: str) -> Any:
+    """Read a spec's whole number: past the double range it is infinite, as
+    JSON.parse has it. int() refuses a long text, so the length is asked first."""
+    if 309 < len(text.lstrip('-')) or PASTRANGE <= abs(int(text)):
+        return float('-inf') if text.startswith('-') else float('inf')
+    return int(text)
+
+
 def loadspec(specref: Any) -> Any:
     """Load a spec: a path to a JSON file, or an already-parsed object."""
     if isinstance(specref, str):
         with open(specref, encoding='utf-8') as spechandle:
-            return json.load(spechandle)
+            return json.load(spechandle, parse_int=_whole)
     return specref
 
 

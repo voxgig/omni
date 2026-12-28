@@ -39,4 +39,9 @@ A subject is `fn args -> ... end` over a list of JSON values.
   lists, floats, booleans and nil. Elixir gained a built-in JSON module
   only in 1.18; omni supports older releases too.
 - `Regex` provides `/pattern/` matching.
+- Erlang has no infinite float. A number past the double range, such as
+  `1e999`, which the canonical reads as `Infinity`, is read as the whole
+  number 2^1024, or its negative. It is a number, every float is below it,
+  it equals only itself, and `jsonstr` writes it `null`, as it writes any
+  whole number that large. Arithmetic that mixes it with a float raises.
 - Absence is the `:"$omni_absent"` atom; `nil` is a real JSON null.

@@ -5,6 +5,7 @@
 # groups, from the same spec/fib.json, against the same fib library.
 
 require 'minitest/autorun'
+require 'tmpdir'
 
 require_relative '../lib/voxgig_omni'
 require_relative 'fib'
@@ -372,6 +373,26 @@ class TestDeepEqual < Minitest::Test
 
   def test_different_numbers_are_not_equal
     refute U.deepequal(1, 2)
+  end
+end
+
+# A whole number past the double range is infinite, as JSON.parse reads it.
+class TestPastTheRange < Minitest::Test
+  def test_a_number_past_the_range_is_infinite
+    edge = 2**1024 - 2**970
+    texts = ['1e999', '-1e999', '1e-999', "1#{'0' * 399}", "-1#{'0' * 399}", '9' * 5000,
+             edge.to_s, (-edge).to_s, (edge - 1).to_s, '9007199254740993']
+    spec = Dir.mktmpdir do |folder|
+      path = File.join(folder, 'range.json')
+      File.write(path, "{\"list\":[#{texts.join(',')}]}")
+      VoxgigOmni::Runner.loadspec(path)
+    end
+
+    want = ['null', 'null', '0', 'null', 'null', 'null', 'null', 'null', (edge - 1).to_s,
+            '9007199254740993']
+    assert_equal "{\"list\":[#{want.join(',')}]}", VoxgigOmni::Util.jsonstr(spec)
+    assert_equal Float::INFINITY, spec['list'][3]
+    assert_equal(-Float::INFINITY, spec['list'][4])
   end
 end
 

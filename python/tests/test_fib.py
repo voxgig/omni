@@ -5,9 +5,11 @@
 # groups, from the same spec/fib.json, against the same fib library.
 
 import os
+import tempfile
 import unittest
 
 from voxgig_omni import OmniError, deepequal, makeRunner
+from voxgig_omni.runner import loadspec
 from voxgig_omni.util import jsonstr, numstr
 
 try:
@@ -316,6 +318,26 @@ class TestDeepEqual(unittest.TestCase):
         self.assertFalse(deepequal(NAN1, 1.0))
         self.assertFalse(deepequal(True, 1))
         self.assertFalse(deepequal(1, 2))
+
+
+class TestPastTheRange(unittest.TestCase):
+    """A whole number past the double range is infinite, as JSON.parse reads it."""
+
+    def test_a_number_past_the_range_is_infinite(self):
+        edge = 2**1024 - 2**970
+        texts = ['1e999', '-1e999', '1e-999', '1' + '0' * 399, '-1' + '0' * 399,
+                 '9' * 5000, str(edge), str(-edge), str(edge - 1), '9007199254740993']
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'range.json')
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write('{"list":[' + ','.join(texts) + ']}')
+            spec = loadspec(path)
+
+        want = ['null', 'null', '0', 'null', 'null', 'null', 'null', 'null',
+                str(edge - 1), '9007199254740993']
+        self.assertEqual('{"list":[' + ','.join(want) + ']}', jsonstr(spec))
+        self.assertEqual(float('inf'), spec['list'][3])
+        self.assertEqual(float('-inf'), spec['list'][4])
 
 
 class TestNumStr(unittest.TestCase):

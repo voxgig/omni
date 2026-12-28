@@ -529,6 +529,37 @@ fn checknumstr() !void {
     report(label, null);
 }
 
+// A number past the double range is infinite, and a whole one past 64 bits
+// is the nearest double, as JSON.parse reads them.
+fn checkrange(io: std.Io) !void {
+    const label = "loadspec: a number past the double range, or past 64 bits";
+    if (!wanted(label)) {
+        return;
+    }
+
+    const want = "[null,null,0,null,9223372036854776000,-9223372036854776000" ++
+        ",18446744073709552000,1.2345678901234568e+29,2.5,7]";
+
+    const spec = omni.loadspec(ALLOC, io, "test/range.json") catch {
+        report(label, "omni: the spec was refused");
+        return;
+    };
+    for (spec.array.items) |item| {
+        if (!omni.isnum(item)) {
+            report(label, "omni: a number was read as another kind");
+            return;
+        }
+    }
+
+    const got = try omni.jsonstr(ALLOC, spec);
+    if (!std.mem.eql(u8, want, got)) {
+        report(label, try std.fmt.allocPrint(ALLOC, "omni: written as {s}", .{got}));
+        return;
+    }
+
+    report(label, null);
+}
+
 // deepequal is structural, not IEEE: NaN equals NaN. Nothing in
 // spec/fib.json can pin that - JSON has no NaN literal - so the contract
 // is pinned here instead.
@@ -1239,6 +1270,7 @@ pub fn main(init: std.process.Init) !void {
     try checkmessage();
     try checknan();
     try checknumstr();
+    try checkrange(init.io);
     try extsuite(init.io);
     try livesuite();
 

@@ -439,6 +439,28 @@ defmodule OmniTest do
     end
   end
 
+  # Erlang has no infinite float: a number past the double range is read as a
+  # whole number that every float is below, and written as null.
+  def number_past_range do
+    big = "1" <> String.duplicate("0", 399)
+    got = U.jsonstr(Voxgig.Omni.Json.parse("[1e999,-1e999,1e-999,#{big},-#{big},2.5]"))
+
+    if "[null,null,0,null,null,2.5]" != got do
+      raise "omni: written as #{got}"
+    end
+
+    [up, down, same] = Voxgig.Omni.Json.parse("[1e999,-1e999,#{big}]")
+
+    unless U.isnum(up) and U.deepequal(up, same) and not U.deepequal(up, down) and
+             1.7976931348623157e308 < up and down < -1.7976931348623157e308 do
+      raise "omni: a number past the range must be a number, equal to itself, past every float"
+    end
+
+    if "null" != U.numstr(Integer.pow(10, 400)) or "null" != U.numstr(-Integer.pow(10, 400)) do
+      raise "omni: a whole number past the range must be written as null"
+    end
+  end
+
   def unicode_pair do
     spec = Runner.loadspec("test/unicode.json")
     literal = spec["literal"]
@@ -728,6 +750,13 @@ state =
   OmniTest.testcase(
     "numstr: a number's text is JavaScript's",
     &OmniTest.numstr_javascript/0,
+    state
+  )
+
+state =
+  OmniTest.testcase(
+    "parse: a number past the double range is read, and written as null",
+    &OmniTest.number_past_range/0,
     state
   )
 

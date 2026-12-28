@@ -100,6 +100,8 @@ primary: fib: {
     { in: 2.9802322387695312e-8, err: '/non-integer index: 2\\.9802322387695312e-8$/' }
     { in: 1000000000000000.2, err: '/non-integer index: 1000000000000000\\.2$/' }
     { in: -9007199254740992, err: '/negative index: -9007199254740992$/' }
+    { in: -100000000000000000000, err: '/negative index: -100000000000000000000$/' }
+    { in: -123456789012345680000, err: '/negative index: -123456789012345680000$/' }
     { in: -1e21, err: '/negative index: -1e\\+21$/' }
     { in: -1.5e300, err: '/negative index: -1\\.5e\\+300$/' }
     { in: 'x', err: 'not a number' }

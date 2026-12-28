@@ -571,9 +571,23 @@ pub fn loadspec(alloc: std.mem.Allocator, io: std.Io, path: []const u8) !Json {
         return error.CannotReadSpec;
     };
 
-    const parsed = try std.json.parseFromSlice(Json, alloc, text, .{});
+    var parsed = try std.json.parseFromSlice(Json, alloc, text, .{});
+    widen(&parsed.value);
 
     return parsed.value;
+}
+
+// std.json hands back the text of a number that is not finite, or is whole
+// and past 64 bits: each becomes the double it spells, as JSON.parse reads it.
+fn widen(val: *Json) void {
+    switch (val.*) {
+        .number_string => |text| val.* = .{
+            .float = std.fmt.parseFloat(f64, text) catch std.math.nan(f64),
+        },
+        .array => |*list| for (list.items) |*item| widen(item),
+        .object => |*map| for (map.values()) |*item| widen(item),
+        else => {},
+    }
 }
 
 /// Find `primary.<name>`, then `<name>`, then the whole spec.

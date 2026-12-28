@@ -119,7 +119,18 @@ defmodule Voxgig.Omni.Util do
       end)
   end
 
+  # Erlang has no infinite float. A number past the double range is held as
+  # this whole number or its negative, which every float is below.
+  @past Integer.pow(2, 1024)
+  # From this magnitude up a whole number rounds to a double that is not finite.
+  @pastrange Integer.pow(2, 1024) - Integer.pow(2, 970)
+
+  @doc "What stands for a number past the double range, by its sign."
+  def past(negative), do: if(negative, do: -@past, else: @past)
+
   @doc "Render a number the same way in every port: 5.0 prints as 5."
+  def numstr(val) when is_integer(val) and (@pastrange <= val or val <= -@pastrange), do: "null"
+
   def numstr(val) do
     asfloat = val / 1
 
