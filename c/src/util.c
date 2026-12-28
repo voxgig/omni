@@ -5,11 +5,21 @@
  * library, including libraries that provide these same operations.
  */
 
+/* newlocale and uselocale are POSIX.1-2008, which -std=c99 hides unless asked. */
+#if !defined(_POSIX_C_SOURCE) || _POSIX_C_SOURCE < 200809L
+#undef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <ctype.h>
+#include <locale.h>
 #include <regex.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <xlocale.h>
+#endif
 
 #include "omni.h"
 
@@ -323,7 +333,9 @@ static char *omni_regex_posix(const char *pattern) {
 int omni_regex_find(const char *pattern, const char *text) {
   regex_t compiled;
   char *posix;
-  int found;
+  int found = 0;
+  locale_t plain;
+  locale_t before = (locale_t)0;
 
   if (NULL == pattern || NULL == text) {
     return 0;
@@ -334,14 +346,23 @@ int omni_regex_find(const char *pattern, const char *text) {
     return 0;
   }
 
-  if (0 != regcomp(&compiled, posix, REG_EXTENDED | REG_NOSUB)) {
-    free(posix);
-    return 0;
+  /* POSIX matches by the locale: a range is its collating order, and in
+   * Turkish a-z does not hold i. So this thread is in the C locale from the
+   * compile to the match, and back in its own after. */
+  plain = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+  if ((locale_t)0 != plain) {
+    before = uselocale(plain);
   }
 
-  found = (0 == regexec(&compiled, text, 0, NULL, 0));
+  if (0 == regcomp(&compiled, posix, REG_EXTENDED | REG_NOSUB)) {
+    found = (0 == regexec(&compiled, text, 0, NULL, 0));
+    regfree(&compiled);
+  }
 
-  regfree(&compiled);
+  if ((locale_t)0 != plain) {
+    uselocale(before);
+    freelocale(plain);
+  }
   free(posix);
 
   return found;

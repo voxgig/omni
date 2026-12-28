@@ -934,6 +934,52 @@ static const char *said(const char *a, const char *b, const char *c, const char 
   return text;
 }
 
+/* A pattern matches the same text whatever the process's locale. POSIX
+ * matches by the locale: in Turkish the range a-z does not hold i, and in
+ * any UTF-8 one it holds letters past ASCII. A character past ASCII is
+ * matched as its bytes here, in every locale. */
+static void patternlocale(void) {
+  const char *label = "match: a pattern reads the same in any locale";
+  static const struct {
+    const char *pattern;
+    const char *text;
+    int found;
+  } cases[] = {
+      {"^[a-z]+$", "fib", 1},
+      {"^[A-Z]+$", "INDEX", 1},
+      {"^\\w+$", "index", 1},
+      {"^[a-z ]+: -3$", "negative index: -3", 1},
+      {"^[a-z]$", "B", 0},
+      {"^\\w$", "\xC3\xA9", 0},
+      {"^\\d$", "\xD9\xA3", 0},
+      {"^\\d$", "\xC2\xB2", 0},
+      {"^\\S$", "\xC2\xA0", 0},
+      {"^.$", "\xC3\xA9", 0},
+      {"^..$", "\xC3\xA9", 1},
+      {"^[^a]$", "\xC3\xA9", 0},
+  };
+  const char *want = getenv("OMNI_DECIMAL_POINT");
+  const char *bad = NULL;
+  size_t index;
+
+  if (!wanted(label)) {
+    return;
+  }
+
+  for (index = 0; NULL == bad && index < sizeof(cases) / sizeof(cases[0]); index++) {
+    if (cases[index].found != omni_regex_find(cases[index].pattern, cases[index].text)) {
+      bad = said("omni: ", cases[index].pattern, cases[index].found ? " must match " : " must not match ",
+                 cases[index].text);
+    }
+  }
+
+  if (NULL == bad && NULL != want && 0 != strcmp(want, localeconv()->decimal_point)) {
+    bad = "omni: the locale was not put back after a match";
+  }
+
+  report(label, NULL != bad, bad);
+}
+
 /* A number is read and written as JSON spells it, whatever decimal point the
  * process's locale has. tools/comma_locale.sh names the one it set in
  * OMNI_DECIMAL_POINT, so a locale that did not load is a failure here. */
@@ -1487,6 +1533,7 @@ int main(int argc, char **argv) {
   nanequality();
   unicodeescapes();
   numbertext();
+  patternlocale();
   numbergrammar();
   extsuite();
   livesuite();
