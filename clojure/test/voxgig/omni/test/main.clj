@@ -10,6 +10,7 @@
 
 (ns voxgig.omni.test.main
   (:require [clojure.string :as string]
+            [voxgig.omni.json :as json]
             [voxgig.omni.runner :as runner]
             [voxgig.omni.test.ext :as ext]
             [voxgig.omni.test.fib :as fib]
@@ -226,6 +227,30 @@
     (checkdeepequal "true, 1" (u/deepequal true 1) false)
     (checkdeepequal "1, 2" (u/deepequal 1 2) false)))
 
+;; JSON spells a number one way: an optional '-', a whole part with no
+;; leading zero, an optional fraction, an optional exponent. parseDouble reads
+;; more than that, so the texts it would take are named here.
+(defn checknumbergrammar []
+  (let [taken (filter (fn [text]
+                        (try (json/parse (str "[" text "]")) true
+                             (catch Exception _ false)))
+                      ["+1" "01" "-01" "1." ".5" "-.5" "+.5" "1.e5" "00" "-00" "0." "1e"
+                       "1e+" "-" "+" "." "--1" "0x10" "1_0" "1-2" "1.2.3" "1e1.5" "1.5."
+                       "Infinity" "-Infinity" "NaN" "1d" "1f" "0x1p3" "\u0663" "1\u0663"])]
+    (when (seq taken)
+      (throw (IllegalStateException.
+              (str "omni: read as a number: " (string/join " " taken))))))
+  (doseq [[text want] [["0" 0.0] ["-0" -0.0] ["10" 10.0] ["1.5" 1.5] ["-2.25" -2.25]
+                       ["0.5" 0.5] ["1e5" 100000.0] ["1E+5" 100000.0] ["1e05" 100000.0]
+                       ["-1.25e-3" -0.00125] ["0e0" 0.0] ["0.0e-0" 0.0] ["1.0" 1.0]
+                       ["123456.789" 123456.789]
+                       [(str "1." (apply str (repeat 70 "0"))) 1.0]
+                       [(str "0." (apply str (repeat 69 "0")) "1") 1e-70]
+                       ["1e999" Double/POSITIVE_INFINITY]]]
+    (let [got (first (json/parse (str "[" text "]")))]
+      (when-not (.equals (Double/valueOf (double want)) got)
+        (throw (IllegalStateException. (str "omni: [" text "] was read as " got)))))))
+
 (defn -main [& args]
   (when (seq args)
     (reset! ONLY (first args)))
@@ -298,6 +323,7 @@
 
     (testcase "reports entry index and id" checkmessage)
     (testcase "deepequal: NaN equals NaN, plain and nested" checknan)
+    (testcase "parse: a number is spelled as JSON spells it" checknumbergrammar)
 
     (doseq [[name body] (ext/cases specfile)]
       (testcase name body))

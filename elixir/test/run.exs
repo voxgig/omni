@@ -434,6 +434,54 @@ defmodule OmniTest do
     end
   end
 
+  # JSON spells a number one way: an optional '-', a whole part with no
+  # leading zero, an optional fraction, an optional exponent. Float.parse
+  # reads more than that, so the texts it would take are named here.
+  def number_grammar do
+    taken =
+      Enum.filter(
+        ~w(+1 01 -01 1. .5 -.5 +.5 1.e5 00 -00 0. 1e 1e+ - + . --1 0x10 1_0 1-2 1.2.3 1e1.5 1.5.
+           Infinity -Infinity NaN \u0663 1\u0663),
+        fn text ->
+          try do
+            Voxgig.Omni.Json.parse("[#{text}]")
+            true
+          rescue
+            _ -> false
+          end
+        end
+      )
+
+    if [] != taken do
+      raise "omni: read as a number: #{Enum.join(taken, " ")}"
+    end
+
+    for {text, want} <- [
+          {"0", 0.0},
+          {"-0", -0.0},
+          {"10", 10.0},
+          {"1.5", 1.5},
+          {"-2.25", -2.25},
+          {"0.5", 0.5},
+          {"1e5", 100_000.0},
+          {"1E+5", 100_000.0},
+          {"1e05", 100_000.0},
+          {"-1.25e-3", -0.00125},
+          {"0e0", 0.0},
+          {"0.0e-0", 0.0},
+          {"1.0", 1.0},
+          {"123456.789", 123_456.789},
+          {"1." <> String.duplicate("0", 70), 1.0},
+          {"0." <> String.duplicate("0", 69) <> "1", 1.0e-70}
+        ] do
+      got = Voxgig.Omni.Json.parse("[#{text}]")
+
+      if [want] !== got do
+        raise "omni: [#{text}] was read as #{inspect(got)}"
+      end
+    end
+  end
+
   def deepequal_structural do
     nan_is_unrepresentable()
 
@@ -640,6 +688,13 @@ state =
   OmniTest.testcase(
     "parse: a lone surrogate escape is refused",
     &OmniTest.unicode_lone/0,
+    state
+  )
+
+state =
+  OmniTest.testcase(
+    "parse: a number is spelled as JSON spells it",
+    &OmniTest.number_grammar/0,
     state
   )
 

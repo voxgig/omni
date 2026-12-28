@@ -303,6 +303,48 @@ fun checkequal(want: Boolean, a: Json, b: Json, what: String) {
     }
 }
 
+// JSON spells a number one way: an optional '-', a whole part with no leading
+// zero, an optional fraction, an optional exponent. toDouble reads more than
+// that, so the texts it would take are named here.
+fun checknumbergrammar() {
+    val taken =
+        listOf(
+            "+1", "01", "-01", "1.", ".5", "-.5", "+.5", "1.e5", "00", "-00", "0.", "1e", "1e+",
+            "-", "+", ".", "--1", "0x10", "1_0", "1-2", "1.2.3", "1e1.5", "1.5.", "Infinity",
+            "-Infinity", "NaN", "1d", "1f", "0x1p3", "\u0663", "1\u0663",
+        ).filter { text -> runCatching { Json.parse("[$text]") }.isSuccess }
+    if (taken.isNotEmpty()) {
+        throw IllegalStateException("omni: read as a number: " + taken.joinToString(" "))
+    }
+
+    val read =
+        listOf(
+            "0" to 0.0,
+            "-0" to -0.0,
+            "10" to 10.0,
+            "1.5" to 1.5,
+            "-2.25" to -2.25,
+            "0.5" to 0.5,
+            "1e5" to 100000.0,
+            "1E+5" to 100000.0,
+            "1e05" to 100000.0,
+            "-1.25e-3" to -0.00125,
+            "0e0" to 0.0,
+            "0.0e-0" to 0.0,
+            "1.0" to 1.0,
+            "123456.789" to 123456.789,
+            "1." + "0".repeat(70) to 1.0,
+            "0." + "0".repeat(69) + "1" to 1e-70,
+            "1e999" to Double.POSITIVE_INFINITY,
+        )
+    for ((text, want) in read) {
+        val got = (Json.parse("[$text]") as Json.JList).value[0]
+        if (Json.Num(want) != got) {
+            throw IllegalStateException("omni: [$text] was read as $got")
+        }
+    }
+}
+
 /**
  * deepequal is structural, not IEEE: NaN equals NaN, at the top level and
  * inside nodes, so a subject that returns NaN can still be pinned by a
@@ -371,6 +413,7 @@ fun main(args: Array<String>) {
     testcase("an empty-string match leaf is not a wildcard") { expectfail("emptystr", FIBINFO) }
     testcase("reports entry index and id") { checkmessage() }
     testcase("deepequal matches NaN with NaN, structurally") { checknan() }
+    testcase("parse: a number is spelled as JSON spells it") { checknumbergrammar() }
 
     testcase("rejects an unsupported spec version") {
         expectmakerunnerfail(
