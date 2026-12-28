@@ -177,6 +177,35 @@ let pathify path = String.concat "." path
 
 (* ---- json parser --------------------------------------------------- *)
 
+(* Whether span is a number as JSON spells one: an optional '-', a whole part
+   with no leading zero, an optional fraction, an optional exponent.
+   float_of_string also reads "+1", "01", "1." and ".5", so it is not asked. *)
+let isjsonnumber span =
+  let len = String.length span in
+  let rec digits at =
+    if at < len && span.[at] >= '0' && span.[at] <= '9' then digits (at + 1) else at
+  in
+  let start = if len > 0 && span.[0] = '-' then 1 else 0 in
+  let whole = digits start in
+  if whole = start || (span.[start] = '0' && whole - start > 1) then false
+  else
+    let fraction =
+      if whole < len && span.[whole] = '.' then
+        let stop = digits (whole + 1) in
+        if stop = whole + 1 then -1 else stop
+      else whole
+    in
+    if fraction < 0 then false
+    else if fraction < len && (span.[fraction] = 'e' || span.[fraction] = 'E') then
+      let from =
+        if fraction + 1 < len && (span.[fraction + 1] = '-' || span.[fraction + 1] = '+') then
+          fraction + 2
+        else fraction + 1
+      in
+      let stop = digits from in
+      stop > from && stop = len
+    else fraction = len
+
 let parse text =
   let len = String.length text in
   let pos = ref 0 in
@@ -266,7 +295,6 @@ let parse text =
 
   let parsenumber () =
     let start = !pos in
-    if !pos < len && (text.[!pos] = '-' || text.[!pos] = '+') then incr pos;
     while
       !pos < len
       && (match text.[!pos] with
@@ -275,10 +303,14 @@ let parse text =
     do
       incr pos
     done;
+    (* The number must be the whole of the scanned run: `1-2` scans as one
+       token, and reading only its head would accept malformed JSON. *)
     let span = String.sub text start (!pos - start) in
-    match float_of_string_opt span with
-    | Some value -> Num value
-    | None -> fail ("bad JSON number [" ^ span ^ "]")
+    if not (isjsonnumber span) then fail ("bad JSON number [" ^ span ^ "]")
+    else
+      match float_of_string_opt span with
+      | Some value -> Num value
+      | None -> fail ("bad JSON number [" ^ span ^ "]")
   in
 
   let rec parsevalue () =

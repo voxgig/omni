@@ -422,6 +422,43 @@ numberWritten = do
     written (value, text) =
       expect (text == numstr value) ("expected " ++ text ++ " but got " ++ numstr value)
 
+-- JSON spells a number one way: an optional '-', a whole part with no
+-- leading zero, an optional fraction, an optional exponent. reads takes more
+-- than that, so the texts it would take are named here.
+numberGrammar :: IO ()
+numberGrammar = do
+  let taken = filter (\text -> either (const False) (const True) (parse ("[" ++ text ++ "]"))) refused
+  expect (null taken) ("read as a number: " ++ unwords taken)
+  mapM_ reads' wanted
+  where
+    refused =
+      [ "+1", "01", "-01", "1.", ".5", "-.5", "+.5", "1.e5", "00", "-00", "0.", "1e", "1e+",
+        "-", "+", ".", "--1", "0x10", "1_0", "1-2", "1.2.3", "1e1.5", "1.5.", "Infinity",
+        "-Infinity", "NaN", "\1635", "1\1635"
+      ]
+    wanted =
+      [ ("0", "0"),
+        ("-0", "0"),
+        ("10", "10"),
+        ("1.5", "1.5"),
+        ("-2.25", "-2.25"),
+        ("0.5", "0.5"),
+        ("1e5", "100000"),
+        ("1E+5", "100000"),
+        ("1e05", "100000"),
+        ("-1.25e-3", "-0.00125"),
+        ("0e0", "0"),
+        ("0.0e-0", "0"),
+        ("1.0", "1"),
+        ("123456.789", "123456.789"),
+        ("1." ++ replicate 70 '0', "1"),
+        ("0." ++ replicate 69 '0' ++ "1", "1e-70"),
+        ("1e999", "null")
+      ]
+    reads' (text, written) =
+      let got = either id jsonstr (parse ("[" ++ text ++ "]"))
+       in expect (("[" ++ written ++ "]") == got) ("[" ++ text ++ "] was read as " ++ got)
+
 rejectsMalformedVersionBlock :: IO ()
 rejectsMalformedVersionBlock =
   expectloadfail
@@ -813,6 +850,7 @@ main = do
   run "parse: an escaped surrogate pair is the literal character" unicodePair
   run "parse: a lone surrogate escape is refused" unicodeLone
   run "numstr: a number's text is JavaScript's" numberWritten
+  run "parse: a number is spelled as JSON spells it" numberGrammar
   run "rejects an unsupported spec version" rejectsUnsupportedVersion
   run "rejects an unknown required capability" rejectsUnknownCapability
   run "rejects a malformed version block" rejectsMalformedVersionBlock

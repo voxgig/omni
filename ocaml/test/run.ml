@@ -484,6 +484,30 @@ let checknumberwritten () =
   if got <> "[0.1,1.5,1e-7,0,null]" then
     raise (Failure ("omni: [0.1, 1.5, 1e-7, -0.0, 1e999] was written as " ^ got))
 
+(* JSON spells a number one way: an optional '-', a whole part with no leading
+   zero, an optional fraction, an optional exponent. float_of_string reads
+   more than that, so the texts it would take are named here. *)
+let checknumbergrammar () =
+  let taken =
+    List.filter
+      (fun text ->
+        match parse ("[" ^ text ^ "]") with _ -> true | exception Omni_error _ -> false)
+      [ "+1"; "01"; "-01"; "1."; ".5"; "-.5"; "+.5"; "1.e5"; "00"; "-00"; "0."; "1e"; "1e+";
+        "-"; "+"; "."; "--1"; "0x10"; "1_0"; "1-2"; "1.2.3"; "1e1.5"; "1.5."; "Infinity";
+        "-Infinity"; "NaN"; "\xd9\xa3"; "1\xd9\xa3" ]
+  in
+  if taken <> [] then raise (Failure ("omni: read as a number: " ^ String.concat " " taken));
+  List.iter
+    (fun (text, written) ->
+      let got = jsonstr (parse ("[" ^ text ^ "]")) in
+      if got <> "[" ^ written ^ "]" then
+        raise (Failure ("omni: [" ^ text ^ "] was read as " ^ got)))
+    [ ("0", "0"); ("-0", "0"); ("10", "10"); ("1.5", "1.5"); ("-2.25", "-2.25"); ("0.5", "0.5");
+      ("1e5", "100000"); ("1E+5", "100000"); ("1e05", "100000"); ("-1.25e-3", "-0.00125");
+      ("0e0", "0"); ("0.0e-0", "0"); ("1.0", "1"); ("123456.789", "123456.789");
+      ("1." ^ String.make 70 '0', "1"); ("0." ^ String.make 69 '0' ^ "1", "1e-70");
+      ("1e999", "null") ]
+
 (* ---- capabilities (spec/ext.json) and the `all` flag ---------------- *)
 
 (* The ctxargs subject: the context comes first, and must arrive
@@ -703,6 +727,7 @@ let () =
   testcase "parse: an escaped surrogate pair is the literal character" checkunicodepair;
   testcase "parse: a lone surrogate escape is refused" checkunicodelone;
   testcase "numstr: a number's text is JavaScript's" checknumberwritten;
+  testcase "parse: a number is spelled as JSON spells it" checknumbergrammar;
 
   testcase "rejects an unsupported spec version" (fun () ->
       expectloadfail badversion "unsupported spec version");

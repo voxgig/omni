@@ -388,22 +388,42 @@ parseString ('\\' : escape : rest) out = case escape of
       | otherwise = fromEnum ch - fromEnum 'A' + 10
 parseString (ch : rest) out = parseString rest (ch : out)
 
+-- | Whether a text is a number as JSON spells one: an optional '-', a whole
+-- part with no leading zero, an optional fraction, an optional exponent.
+-- 'reads' also takes "01", so it is not asked.
+isJsonNumber :: String -> Bool
+isJsonNumber text = whole (skipOne (== '-') text)
+  where
+    skipOne want (ch : more) | want ch = more
+    skipOne _ other = other
+
+    whole chars = case span isDigit chars of
+      ("", _) -> False
+      ('0' : _ : _, _) -> False
+      (_, more) -> fraction more
+
+    fraction ('.' : more) = case span isDigit more of
+      ("", _) -> False
+      (_, rest) -> power rest
+    fraction more = power more
+
+    power (mark : more)
+      | 'e' == mark || 'E' == mark =
+          case span isDigit (skipOne (\ch -> '-' == ch || '+' == ch) more) of
+            ("", _) -> False
+            (_, rest) -> null rest
+    power more = null more
+
 parseNumber :: String -> Either String (Json, String)
 parseNumber text =
-  let (sign, afterSign) = span (\ch -> '-' == ch || '+' == ch) text
-      (digits, rest) = span (\ch -> isDigit ch || '.' == ch || 'e' == ch || 'E' == ch || '-' == ch || '+' == ch) afterSign
-      span' = sign ++ digits
-   in if null digits
-        then Left "omni: bad JSON number"
-        else case reads (fixup span') :: [(Double, String)] of
+  -- The number must be the whole of the scanned run: `1-2` scans as one
+  -- token, and reading only its head would accept malformed JSON.
+  let (run, rest) = span (\ch -> isDigit ch || '.' == ch || 'e' == ch || 'E' == ch || '-' == ch || '+' == ch) text
+   in if not (isJsonNumber run)
+        then Left ("omni: bad JSON number [" ++ run ++ "]")
+        else case reads run :: [(Double, String)] of
           [(value, "")] -> Right (Num value, rest)
-          _ -> Left ("omni: bad JSON number [" ++ span' ++ "]")
-  where
-    -- Haskell's `reads` wants a digit before the point and no leading '+'.
-    fixup ('+' : more) = fixup more
-    fixup ('-' : '.' : more) = "-0." ++ more
-    fixup ('.' : more) = "0." ++ more
-    fixup other = other
+          _ -> Left ("omni: bad JSON number [" ++ run ++ "]")
 
 -- | Load a spec: a path to a JSON file.
 loadspec :: String -> IO Json

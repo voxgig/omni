@@ -481,6 +481,50 @@ testcase('numstr: a number\'s text is JavaScript\'s, in any locale', function()
   end
 end)
 
+-- JSON spells a number one way: an optional '-', a whole part with no
+-- leading zero, an optional fraction, an optional exponent. tonumber reads
+-- more than that, so the texts it would take are named here.
+testcase('parse: a number is spelled as JSON spells it', function()
+  local taken = ''
+  for _, text in ipairs({ '+1', '01', '-01', '1.', '.5', '-.5', '+.5', '1.e5', '00', '-00',
+    '0.', '1e', '1e+', '-', '+', '.', '--1', '0x10', '1_0', '1-2', '1.2.3', '1e1.5', '1.5.',
+    'Infinity', '-Infinity', 'NaN', '\u{663}' }) do
+    if pcall(u.parse, '[' .. text .. ']') then
+      taken = taken .. ' ' .. text
+    end
+  end
+  if '' ~= taken then
+    error('omni: read as a number:' .. taken, 0)
+  end
+
+  for _, entry in ipairs({
+    { '0', '0' },
+    { '-0', '0' },
+    { '10', '10' },
+    { '1.5', '1.5' },
+    { '-2.25', '-2.25' },
+    { '0.5', '0.5' },
+    { '1e5', '100000' },
+    { '1E+5', '100000' },
+    { '1e05', '100000' },
+    { '-1.25e-3', '-0.00125' },
+    { '0e0', '0' },
+    { '0.0e-0', '0' },
+    { '1.0', '1' },
+    { '123456.789', '123456.789' },
+    { '1.' .. string.rep('0', 70), '1' },
+    { '0.' .. string.rep('0', 69) .. '1', '1e-70' },
+    { '1e999', 'null' },
+  }) do
+    local ok, got = pcall(function()
+      return u.jsonstr(u.parse('[' .. entry[1] .. ']'))
+    end)
+    if not ok or '[' .. entry[2] .. ']' ~= got then
+      error('omni: [' .. entry[1] .. '] was read as ' .. tostring(got), 0)
+    end
+  end
+end)
+
 print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed')
 
 os.exit(0 == FAILCOUNT and 0 or 1)
