@@ -385,7 +385,7 @@ static void num_shortest(char *out, size_t size, double val) {
 char *omni_numstr(omni_pool *pool, double val) {
   char text[64];
 
-  if (val != val || val > 1e308 * 10 || val < -1e308 * 10) {
+  if (!isfinite(val)) {
     return omni_pool_strdup(pool, "null");
   }
 

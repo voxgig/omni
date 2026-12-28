@@ -837,6 +837,20 @@ void numbergrammar() {
   }
 }
 
+void numbernotfinite() {
+  const std::vector<std::pair<std::string, std::string>> huge = {
+      {"[1e999]", "[null]"}, {"[-1e999]", "[null]"}, {"[1e999,2]", "[null,2]"}};
+  for (const auto& entry : huge) {
+    std::string got = omni::jsonstr(omni::Json::parse(entry.first));
+    if (entry.second != got) {
+      throw std::runtime_error("omni: " + entry.first + " was written as " + got);
+    }
+  }
+  if ("null" != omni::numstr(std::nan(""))) {
+    throw std::runtime_error("omni: a number that is not a number was not written as null");
+  }
+}
+
 int main(int argc, char** argv) {
   // tools/comma_locale.sh runs the suite a second time, in the locale it sets.
   if (nullptr != std::getenv("OMNI_DECIMAL_POINT")) {
@@ -903,6 +917,7 @@ int main(int argc, char** argv) {
   testcase("numstr: a number's text is JavaScript's, in any locale", numberwritten);
   testcase("parse: a number is read with '.', in any locale", numberread);
   testcase("parse: a number is spelled as JSON spells it", numbergrammar);
+  testcase("numstr: a number that is not finite is null", numbernotfinite);
 
   testcase("ext capabilities", extcapabilities);
   testcase("ext ctxargs", [&E] { E.runset(E.set("ctxargs"), FIBSHIFTED); });

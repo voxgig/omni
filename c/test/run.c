@@ -1013,6 +1013,7 @@ static void numbertext(void) {
  * more than that, so the texts it would take are named here. */
 static void numbergrammar(void) {
   const char *label = "parse: a number is spelled as JSON spells it";
+  const char *finitelabel = "numstr: a number that is not finite is null";
   static const char *refused[] = {
       "+1",  "01",  "-01", "1.",   ".5",    "-.5",   "+.5",      "1.e5",      "00",
       "-00", "0.",  "1e",  "1e+",  "-",     "+",     ".",        "--1",       "0x10",
@@ -1075,6 +1076,26 @@ static void numbergrammar(void) {
       }
     }
     report(label, NULL != bad, bad);
+  }
+
+  if (wanted(finitelabel)) {
+    static const char *huge[] = {"[1e999]", "[-1e999]", "[1e999,2]"};
+    static const char *written[] = {"[null]", "[null]", "[null,2]"};
+    const char *bad = NULL;
+
+    for (index = 0; NULL == bad && index < sizeof(huge) / sizeof(huge[0]); index++) {
+      char *err = NULL;
+      omni_json *list = omni_parse(POOL, huge[index], &err);
+      if (NULL == list) {
+        bad = said(huge[index], ": ", err, "");
+      } else if (0 != strcmp(written[index], omni_jsonstr(POOL, list))) {
+        bad = said("omni: ", huge[index], " was written as ", omni_jsonstr(POOL, list));
+      }
+    }
+    if (NULL == bad && 0 != strcmp("null", omni_numstr(POOL, HUGE_VAL - HUGE_VAL))) {
+      bad = "omni: a number that is not a number was not written as null";
+    }
+    report(finitelabel, NULL != bad, bad);
   }
 }
 
