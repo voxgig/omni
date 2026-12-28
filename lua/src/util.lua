@@ -176,8 +176,61 @@ function M.deepequal(a, b)
   return false
 end
 
+-- mant * 10^scale as tonumber reads it. The text has no decimal point, so the
+-- locale has no say in it.
+local function numread(mant, scale)
+  return tonumber(mant .. 'e' .. scale)
+end
+
+-- The fewest digits that read back as val, laid out as JavaScript's String(val)
+-- lays them out, with '.' for the point whatever the locale.
+local function shortest(val)
+  local mag = math.abs(val)
+  local mant, scale
+
+  for prec = 0, 16 do
+    local head, exp = string.format('%.' .. prec .. 'e', mag):match('^(.-)e([-+]%d+)$')
+    mant = math.tointeger(tonumber((head:gsub('[^0-9]', ''))))
+    scale = math.tointeger(tonumber(exp)) - prec
+
+    local read = numread(mant, scale)
+    if read == mag then
+      break
+    end
+    -- The nearest text of this length is not always one that reads back: the
+    -- doubles below a power of two lie closer than those above it, so the
+    -- text one step the other way may, where the nearest does not.
+    local near = read < mag and mant + 1 or mant - 1
+    if numread(near, scale) == mag then
+      mant = near
+      break
+    end
+  end
+
+  local digits = string.format('%d', mant)
+  local point = scale + #digits
+  digits = digits:gsub('0+$', '')
+
+  local out
+  if #digits <= point and 21 >= point then
+    out = digits .. string.rep('0', point - #digits)
+  elseif 0 < point and 21 >= point then
+    out = digits:sub(1, point) .. '.' .. digits:sub(point + 1)
+  elseif -6 < point and 0 >= point then
+    out = '0.' .. string.rep('0', -point) .. digits
+  else
+    out = digits:sub(1, 1) .. (1 < #digits and '.' .. digits:sub(2) or '')
+      .. (1 > point and 'e-' or 'e+') .. math.abs(point - 1)
+  end
+
+  return (0 > val and '-' or '') .. out
+end
+
 --- Render a number the same way in every port: 5.0 prints as 5.
 function M.numstr(val)
+  -- An integer past 2^53 is written as the double JavaScript holds it as.
+  val = val + 0.0
+
   if val ~= val or math.huge == val or -math.huge == val then
     return 'null'
   end
@@ -186,7 +239,7 @@ function M.numstr(val)
     return string.format('%d', val)
   end
 
-  return (string.format('%.17g', val))
+  return shortest(val)
 end
 
 --- Render a string as a JSON string literal.

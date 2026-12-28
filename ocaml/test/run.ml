@@ -467,6 +467,23 @@ let checkunicodelone () =
     [ "\"\\ud800\""; "\"\\ude00\""; "\"\\ude00\\ud83d\""; "\"\\ud83dx\""; "\"\\ud83d\\u0041\"";
       "\"\\ud83d\\ud83d\"" ]
 
+let checknumberwritten () =
+  List.iter
+    (fun (value, text) ->
+      let got = numstr value in
+      if got <> text then raise (Failure ("omni: expected " ^ text ^ " but got " ^ got)))
+    [ (0.1, "0.1"); (1.5, "1.5"); (-2.25, "-2.25"); (0.1 +. 0.2, "0.30000000000000004");
+      (123456.789, "123456.789"); (12345678.9, "12345678.9"); (0.05, "0.05");
+      (0.000001, "0.000001"); (1e-7, "1e-7"); (1.5e-10, "1.5e-10"); (1e21, "1e+21");
+      (1e23, "1e+23"); (1e30, "1e+30"); (123456789012345680000.0, "123456789012345680000");
+      (9007199254740993.0, "9007199254740992"); (5e-324, "5e-324");
+      (1.7976931348623157e308, "1.7976931348623157e+308");
+      (7.120236347223045e-307, "7.120236347223045e-307"); (5.0, "5"); (-0.0, "0");
+      (infinity, "null"); (neg_infinity, "null"); (nan, "null") ];
+  let got = jsonstr (parse "[0.1, 1.5, 1e-7, -0.0, 1e999]") in
+  if got <> "[0.1,1.5,1e-7,0,null]" then
+    raise (Failure ("omni: [0.1, 1.5, 1e-7, -0.0, 1e999] was written as " ^ got))
+
 (* ---- capabilities (spec/ext.json) and the `all` flag ---------------- *)
 
 (* The ctxargs subject: the context comes first, and must arrive
@@ -685,6 +702,7 @@ let () =
   testcase "deepequal: NaN equals NaN, structurally" checkdeepequalnan;
   testcase "parse: an escaped surrogate pair is the literal character" checkunicodepair;
   testcase "parse: a lone surrogate escape is refused" checkunicodelone;
+  testcase "numstr: a number's text is JavaScript's" checknumberwritten;
 
   testcase "rejects an unsupported spec version" (fun () ->
       expectloadfail badversion "unsupported spec version");

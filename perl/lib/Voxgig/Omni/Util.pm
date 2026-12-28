@@ -183,15 +183,78 @@ sub deepequal {
     return ( "$a" eq "$b" ) ? 1 : 0;
 }
 
+# mant * 10**scale as Perl reads it. The text has no decimal point, so the
+# locale has no say in it.
+sub _numread {
+    my ( $mant, $scale ) = @_;
+    return 0 + "${mant}e${scale}";
+}
+
+# The fewest digits that read back as $num, laid out as JavaScript's
+# String($num) lays them out, with '.' for the point whatever the locale.
+sub _shortest {
+    my ($num) = @_;
+
+    # An integer past 2**53 is written as the double JavaScript holds it as.
+    $num = unpack 'd', pack 'd', $num;
+    my $mag = abs($num);
+    my ( $mant, $scale );
+
+    for my $prec ( 0 .. 16 ) {
+        my ( $head, $exp ) = sprintf( '%.*e', $prec, $mag ) =~ /^(.*)e([-+]\d+)$/;
+        ( $mant = $head ) =~ s/\D//g;
+        $mant  = 0 + $mant;
+        $scale = $exp - $prec;
+
+        my $read = _numread( $mant, $scale );
+        last if $read == $mag;
+
+        # The nearest text of this length is not always one that reads back:
+        # the doubles below a power of two lie closer than those above it, so
+        # the text one step the other way may, where the nearest does not.
+        my $near = $read < $mag ? $mant + 1 : $mant - 1;
+        if ( _numread( $near, $scale ) == $mag ) {
+            $mant = $near;
+            last;
+        }
+    }
+
+    my $digits = "$mant";
+    my $point  = $scale + length $digits;
+    $digits =~ s/0+$//;
+    my $count = length $digits;
+
+    my $out;
+    if ( $count <= $point && $point <= 21 ) {
+        $out = $digits . ( '0' x ( $point - $count ) );
+    }
+    elsif ( 0 < $point && $point <= 21 ) {
+        $out = substr( $digits, 0, $point ) . '.' . substr( $digits, $point );
+    }
+    elsif ( -6 < $point && $point <= 0 ) {
+        $out = '0.' . ( '0' x -$point ) . $digits;
+    }
+    else {
+        $out = substr( $digits, 0, 1 ) . ( 1 < $count ? '.' . substr( $digits, 1 ) : '' )
+          . ( 1 > $point ? 'e-' : 'e+' ) . abs( $point - 1 );
+    }
+
+    return ( $num < 0 ? '-' : '' ) . $out;
+}
+
 # Render a number the same way in every port: 5.0 prints as 5.
 sub numstr {
     my ($val) = @_;
     my $num = 0 + $val;
+
+    # Neither an infinity nor NaN has a zero multiple.
+    return 'null' if $num * 0 != 0;
+
     if ( $num == int($num) && abs($num) < 2**53 ) {
         return sprintf( '%d', $num );
     }
-    my $out = sprintf( '%.17g', $num );
-    return $out;
+
+    return _shortest($num);
 }
 
 sub quote {

@@ -77,6 +77,12 @@ $only = $argv[1] ?? null;
 $pass = 0;
 $fail = 0;
 
+// tools/comma_locale.sh runs the suite a second time, in the locale it sets.
+$decimalpoint = getenv('OMNI_DECIMAL_POINT');
+if (false !== $decimalpoint) {
+    setlocale(LC_ALL, '');
+}
+
 /** Run one named test case, reporting pass or fail. */
 function testcase(string $name, callable $body): void
 {
@@ -355,6 +361,58 @@ testcase('deepequal: NaN does not equal a real number', fn() => expectequal($nan
 testcase('deepequal: a bool is never a number', fn() => expectequal(true, 1, false, 'true, 1'));
 testcase('deepequal: different numbers are not equal', fn() => expectequal(1, 2, false, '1, 2'));
 
+// tools/comma_locale.sh names the decimal point of the locale it set, so a
+// locale that did not load is a failure here.
+if (false !== $decimalpoint) {
+    testcase('locale: the decimal point is the one this run asks for', function () use ($decimalpoint) {
+        $have = localeconv()['decimal_point'];
+        if ($decimalpoint !== $have) {
+            throw new OmniError("omni: the locale's is $have");
+        }
+    });
+}
+
+testcase("numstr: a number's text is JavaScript's, in any locale", function () {
+    $cases = [
+        [0.1, '0.1'],
+        [1.5, '1.5'],
+        [-2.25, '-2.25'],
+        [0.1 + 0.2, '0.30000000000000004'],
+        [123456.789, '123456.789'],
+        [12345678.9, '12345678.9'],
+        [0.05, '0.05'],
+        [0.000001, '0.000001'],
+        [1e-7, '1e-7'],
+        [1.5e-10, '1.5e-10'],
+        [1e-10, '1e-10'],
+        [1e21, '1e+21'],
+        [1e23, '1e+23'],
+        [1e30, '1e+30'],
+        [1.5e300, '1.5e+300'],
+        [123456789012345680000.0, '123456789012345680000'],
+        [9007199254740993.0, '9007199254740992'],
+        [5e-324, '5e-324'],
+        [1.7976931348623157e308, '1.7976931348623157e+308'],
+        [7.120236347223045e-307, '7.120236347223045e-307'],
+        [5.0, '5'],
+        [-0.0, '0'],
+        [5, '5'],
+        [INF, 'null'],
+        [-INF, 'null'],
+        [NAN, 'null'],
+    ];
+    foreach ($cases as [$val, $text]) {
+        $got = Util::numstr($val);
+        if ($text !== $got) {
+            throw new OmniError("omni: expected $text but got $got");
+        }
+    }
+
+    $got = Util::jsonstr(json_decode('[0.1, 1.5, 1e-7, 1e999]', true, 512, JSON_THROW_ON_ERROR));
+    if ('[0.1,1.5,1e-7,null]' !== $got) {
+        throw new OmniError("omni: [0.1, 1.5, 1e-7, 1e999] was written as $got");
+    }
+});
 
 echo "\n$pass passed, $fail failed\n";
 exit(0 === $fail ? 0 : 1);

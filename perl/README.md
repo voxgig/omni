@@ -41,3 +41,7 @@ A failing check dies with a `Voxgig::Omni::OmniError` object, which
 - Absence is the `Voxgig::Omni::Absent` singleton; `undef` is a real null.
 - Error messages are stripped of Perl's ` at FILE line N.` suffix before
   matching, so `err` expectations stay portable.
+- A number is written with `.`, in the fewest digits that read back,
+  whatever the process's locale. `make test` runs `t/fib.t` a second time
+  in a locale with a decimal comma, which `tools/comma_locale.sh` builds
+  where the system has none.

@@ -70,13 +70,62 @@ let omni_error message = Omni_error message
 
 (* ---- number and string rendering ----------------------------------- *)
 
+(* mant * 10^scale as float_of_string reads it. The text has no decimal
+   point, so the locale has no say in it. *)
+let numread mant scale = float_of_string (Printf.sprintf "%Lde%d" mant scale)
+
+(* The fewest digits that read back as value, laid out as JavaScript's
+   String(value) lays them out, with '.' for the point whatever the locale. *)
+let shortest value =
+  let mag = Float.abs value in
+  let rec find prec =
+    let text = Printf.sprintf "%.*e" prec mag in
+    let cut = String.index text 'e' in
+    let head = Buffer.create 17 in
+    String.iteri
+      (fun at ch -> if at < cut && ch >= '0' && ch <= '9' then Buffer.add_char head ch)
+      text;
+    let mant = Int64.of_string (Buffer.contents head) in
+    let sign = if text.[cut + 1] = '-' then -1 else 1 in
+    let scale = (sign * int_of_string (String.sub text (cut + 2) (String.length text - cut - 2))) - prec in
+    let read = numread mant scale in
+    if read = mag || prec >= 16 then (mant, scale)
+    else
+      (* The nearest text of this length is not always one that reads back:
+         the doubles below a power of two lie closer than those above it, so
+         the text one step the other way may, where the nearest does not. *)
+      let near = if read < mag then Int64.succ mant else Int64.pred mant in
+      if numread near scale = mag then (near, scale) else find (prec + 1)
+  in
+  let mant, scale = find 0 in
+  let all = Int64.to_string mant in
+  let point = scale + String.length all in
+  let count = ref (String.length all) in
+  while !count > 1 && all.[!count - 1] = '0' do
+    decr count
+  done;
+  let count = !count in
+  let digits = String.sub all 0 count in
+  let body =
+    if count <= point && point <= 21 then digits ^ String.make (point - count) '0'
+    else if 0 < point && point <= 21 then
+      String.sub digits 0 point ^ "." ^ String.sub digits point (count - point)
+    else if -6 < point && point <= 0 then "0." ^ String.make (-point) '0' ^ digits
+    else
+      String.sub digits 0 1
+      ^ (if 1 < count then "." ^ String.sub digits 1 (count - 1) else "")
+      ^ (if point < 1 then "e-" else "e+")
+      ^ string_of_int (abs (point - 1))
+  in
+  if value < 0. then "-" ^ body else body
+
 (* Render a number the same way in every port: 5.0 prints as 5. *)
 let numstr value =
-  if Float.is_nan value || Float.is_integer value = false then
-    if Float.is_nan value || value = Float.infinity || value = Float.neg_infinity then "null"
-    else Printf.sprintf "%.17g" value
-  else if Float.abs value < 9007199254740992.0 then Printf.sprintf "%.0f" value
-  else Printf.sprintf "%.17g" value
+  if Float.is_nan value || value = Float.infinity || value = Float.neg_infinity then "null"
+  else if value = 0. then "0"
+  else if Float.is_integer value && Float.abs value < 9007199254740992.0 then
+    Printf.sprintf "%.0f" value
+  else shortest value
 
 (* Render a string as a JSON string literal. *)
 let quote value =
