@@ -391,6 +391,50 @@ internal static partial class Program
         }
     }
 
+    // A pattern, a text it matches and a text it does not. The texts are
+    // strings, spelled with C#'s escapes: a character past ASCII is one
+    // char here, as it is however a spec file spells it.
+    private static void PatternClasses()
+    {
+        var rows = new (string Pattern, string Matched, string Unmatched)[]
+        {
+            (@"\w", "e", "\u00e9"),
+            (@"^\W$", "\u00e9", "e"),
+            (@"\d", "3", "\u0663"),
+            (@"^\D$", "\u0663", "3"),
+            (@"[\w]", "e", "\u00e9"),
+            (@"^[^\w]$", "\u00e9", "e"),
+            (@"^[\W]$", "\u00e9", "e"),
+            (@"[^\W]", "e", "\u00e9"),
+            (@"[\d]", "3", "\u0663"),
+            (@"^[^\d]$", "\u0663", "3"),
+            (@"^[\D]$", "\u0663", "3"),
+            (@"[^\D]", "3", "\u0663"),
+            (@"^[\w.-]+$", "a.b-c", "\u00e9"),
+            (@"e\w", "ee", "e\u0301"),
+            (@"t\b", "\u00e9t\u00e9", "ta"),
+            (@"\bt", "\u00e9t\u00e9", "at"),
+            (@"\Bt", "at", "\u00e9t\u00e9"),
+            (@"t\B", "ta", "\u00e9t\u00e9"),
+            // In a class \b is a backspace, and \s is left as it was.
+            (@"^[\b]$", "\b", "b"),
+            (@"^\w\s\w$", "a\u00a0b", "a-b"),
+        };
+
+        foreach (var row in rows)
+        {
+            string pattern = "/" + row.Pattern + "/";
+            if (!Runner.MatchVal(pattern, row.Matched))
+            {
+                throw new InvalidOperationException("omni: " + pattern + " did not match its text");
+            }
+            if (Runner.MatchVal(pattern, row.Unmatched))
+            {
+                throw new InvalidOperationException("omni: " + pattern + " matched the other text");
+            }
+        }
+    }
+
     private static void ExpectEqual(bool got, bool want, string what)
     {
         if (got != want)
@@ -495,6 +539,7 @@ internal static partial class Program
         TestCase("deepequal: two distinct NaNs are structurally equal", NanEquality);
         TestCase("numstr: a number's text is JavaScript's", NumStrText);
         TestCase("parse: a number of many digits is the nearest double", NearestDouble);
+        TestCase("match: a pattern's \\d, \\w and \\b are ASCII's", PatternClasses);
 
         ExtSuite();
         LiveSuite();

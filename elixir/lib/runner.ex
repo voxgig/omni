@@ -255,8 +255,12 @@ defmodule Voxgig.Omni.Runner do
              String.ends_with?(want, "/") do
           pattern = String.slice(want, 1..-2//1)
 
-          case Regex.compile(pattern) do
-            {:ok, regex} -> Regex.match?(regex, basestr)
+          # A pattern the engine refuses is refused as it stands: spelled out,
+          # a boundary takes a quantifier that the escape does not.
+          with {:ok, _} <- Regex.compile(pattern),
+               {:ok, regex} <- Regex.compile(asciiclasses(pattern, :out, [])) do
+            Regex.match?(regex, basestr)
+          else
             {:error, _} -> false
           end
         else
@@ -267,6 +271,82 @@ defmodule Voxgig.Omni.Runner do
         U.deepequal(want, base)
     end
   end
+
+  # The canonical's \w is ASCII, and its \b is where a \w meets none. The
+  # engine's \w and \b take the letters of Latin-1, a byte each; its \d is
+  # ASCII already. A character past ASCII is several bytes, none of them a
+  # word, and \B is nowhere inside it.
+  @word "A-Za-z0-9_"
+  @notword "\\x00-\\x2f\\x3a-\\x40\\x5b-\\x5e\\x60\\x7b-\\xff"
+  @boundary "(?:(?<=[#{@word}])(?![#{@word}])|(?<![#{@word}])(?=[#{@word}]))"
+  @notboundary "(?:(?<=[#{@word}])(?=[#{@word}])|(?<![#{@word}])(?![#{@word}\\x80-\\xbf]))"
+
+  # Spell a pattern's \w and \b, and their opposites, as the canonical reads
+  # them. The state is :out of a class or :in one, or quoted within either.
+  defp asciiclasses(<<>>, _state, text), do: IO.iodata_to_binary(Enum.reverse(text))
+
+  # Between \Q and \E every byte stands for itself.
+  defp asciiclasses(<<"\\E", rest::binary>>, {:quoted, state}, text),
+    do: asciiclasses(rest, state, ["\\E" | text])
+
+  defp asciiclasses(<<byte, rest::binary>>, {:quoted, state}, text),
+    do: asciiclasses(rest, {:quoted, state}, [byte | text])
+
+  defp asciiclasses(<<"\\Q", rest::binary>>, state, text),
+    do: asciiclasses(rest, {:quoted, state}, ["\\Q" | text])
+
+  defp asciiclasses(<<"\\w", rest::binary>>, :out, text),
+    do: asciiclasses(rest, :out, ["[#{@word}]" | text])
+
+  defp asciiclasses(<<"\\W", rest::binary>>, :out, text),
+    do: asciiclasses(rest, :out, ["[^#{@word}]" | text])
+
+  defp asciiclasses(<<"\\b", rest::binary>>, :out, text),
+    do: asciiclasses(rest, :out, [@boundary | text])
+
+  defp asciiclasses(<<"\\B", rest::binary>>, :out, text),
+    do: asciiclasses(rest, :out, [@notboundary | text])
+
+  # In a class, a hyphen after a class escape starts no range from it.
+  defp asciiclasses(<<"\\", name, "-", next, rest::binary>>, :in, text)
+       when name in [?w, ?W] and ?] != next,
+       do: asciiclasses(<<"\\", name, "\\-", next, rest::binary>>, :in, text)
+
+  defp asciiclasses(<<"\\w", rest::binary>>, :in, text),
+    do: asciiclasses(rest, :in, [@word | text])
+
+  defp asciiclasses(<<"\\W", rest::binary>>, :in, text),
+    do: asciiclasses(rest, :in, [@notword | text])
+
+  defp asciiclasses(<<"\\", byte, rest::binary>>, state, text),
+    do: asciiclasses(rest, state, [<<"\\", byte>> | text])
+
+  # A bracket right after the one that opens a class, or after its caret, is
+  # a member.
+  defp asciiclasses(<<"[^]", rest::binary>>, :out, text),
+    do: asciiclasses(rest, :in, ["[^]" | text])
+
+  defp asciiclasses(<<"[]", rest::binary>>, :out, text),
+    do: asciiclasses(rest, :in, ["[]" | text])
+
+  defp asciiclasses(<<"[", rest::binary>>, :out, text),
+    do: asciiclasses(rest, :in, ["[" | text])
+
+  # A class names another, as [:alpha:], with a bracket of its own.
+  defp asciiclasses(<<"[:", rest::binary>>, :in, text) do
+    with [name, more] <- :binary.split(rest, ":]"),
+         true <- Regex.match?(~r/\A\^?[a-z]+\z/, name) do
+      asciiclasses(more, :in, ["[:" <> name <> ":]" | text])
+    else
+      _ -> asciiclasses(<<":", rest::binary>>, :in, ["[" | text])
+    end
+  end
+
+  defp asciiclasses(<<"]", rest::binary>>, :in, text),
+    do: asciiclasses(rest, :out, ["]" | text])
+
+  defp asciiclasses(<<byte, rest::binary>>, state, text),
+    do: asciiclasses(rest, state, [byte | text])
 
   @doc "Convert NULLMARK sentinels back into real nulls."
   def nullmodifier(val) do

@@ -532,6 +532,42 @@ func checknearest() throws {
   }
 }
 
+// A pattern, a text it matches and a text it does not. The texts are
+// Strings, spelled with Swift's escapes: a character past ASCII is the
+// scalar it is here, as it is however a spec file spells it.
+func checkpatternclasses() throws {
+  let rows: [(String, String, String)] = [
+    ("\\w", "e", "\u{e9}"),
+    ("^\\W$", "\u{e9}", "e"),
+    ("\\d", "3", "\u{663}"),
+    ("^\\D$", "\u{663}", "3"),
+    ("[\\w]", "e", "\u{e9}"),
+    ("^[^\\w]$", "\u{e9}", "e"),
+    ("^[\\W]$", "\u{e9}", "e"),
+    ("[^\\W]", "e", "\u{e9}"),
+    ("[\\d]", "3", "\u{663}"),
+    ("^[^\\d]$", "\u{663}", "3"),
+    ("^[\\D]$", "\u{663}", "3"),
+    ("[^\\D]", "3", "\u{663}"),
+    ("^[\\w.-]+$", "a.b-c", "\u{e9}"),
+    ("e\\w", "ee", "e\u{301}"),
+    ("t\\b", "\u{e9}t\u{e9}", "ta"),
+    ("\\bt", "\u{e9}t\u{e9}", "at"),
+    ("\\Bt", "at", "\u{e9}t\u{e9}"),
+    ("t\\B", "ta", "\u{e9}t\u{e9}"),
+    // \s is left as it was.
+    ("^\\w\\s\\w$", "a\u{a0}b", "a-b"),
+  ]
+  for (pattern, matched, unmatched) in rows {
+    guard matchval(.str("/\(pattern)/"), .str(matched)) else {
+      throw OmniError("omni: /\(pattern)/ did not match its text")
+    }
+    guard !matchval(.str("/\(pattern)/"), .str(unmatched)) else {
+      throw OmniError("omni: /\(pattern)/ matched the other text")
+    }
+  }
+}
+
 let args = CommandLine.arguments
 if 1 < args.count {
   ONLY = args[1]
@@ -711,6 +747,7 @@ testcase("parse: a lone surrogate escape is refused") { try checkunicodelone() }
 testcase("parse: a text is read by scalar, not by grapheme") { try checkscalars() }
 testcase("parse: a number and a string follow JSON's grammar") { try checkgrammar() }
 testcase("parse: a number of many digits is the nearest double") { try checknearest() }
+testcase("match: a pattern's \\d, \\w and \\b are ASCII's") { try checkpatternclasses() }
 
 extsuite()
 

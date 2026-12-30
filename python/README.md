@@ -35,6 +35,10 @@ failing entry as a *failure* rather than an error.
 ## Notes
 
 - Standard library only.
+- `re` provides `/pattern/` matching. Its `\d`, `\w` and `\b` take every
+  digit and letter Unicode has, where the canonical port takes ASCII's
+  alone, so the runner spells those three out before `re` compiles a
+  pattern: `\w` does not match `é`.
 - `bool` is a subclass of `int` in Python, so `deepequal` and `isnum`
   check for booleans first: `True` never equals `1`.
 - Python has no `undefined`, so absence is the `ABSENT` singleton in

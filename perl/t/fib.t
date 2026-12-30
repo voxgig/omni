@@ -9,9 +9,10 @@ use warnings;
 
 use File::Basename qw(dirname);
 use File::Spec;
+use File::Temp ();
 use JSON::PP ();
 use POSIX ();
-use Test::More tests => 32;
+use Test::More tests => 33;
 
 use Voxgig::Omni::Runner qw(makeRunner);
 use Fib qw(fib fibinfo fibrange fibseq);
@@ -354,4 +355,61 @@ subtest q{numstr: a number's text is JavaScript's, in any locale} => sub {
     is( Voxgig::Omni::Util::jsonstr( [ 0.1, 1.5, 1e-7, $inf ] ), '[0.1,1.5,1e-7,null]', 'writes a list' );
 
     POSIX::setlocale( POSIX::LC_ALL(), $was );
+};
+
+# A spec file spells a character past ASCII one of two ways, and the
+# runner's reader hands each on differently. Written \uXXXX, it reaches the
+# matcher as that character. Written raw, it reaches it as its bytes, each a
+# character of its own, so a pattern that counts characters, or looks
+# between them, is not asked of raw text here.
+subtest q{match: a pattern's \d, \w and \b are ASCII's} => sub {
+    my ( $handle, $path ) = File::Temp::tempfile( UNLINK => 1 );
+    binmode $handle;
+    print {$handle} '{"escaped":["\u00e9","\u0663","e\u0301","\u00e9t\u00e9","a\u00a0b"],'
+      . qq("raw":["\xC3\xA9","\xD9\xA3","e\xCC\x81"]});
+    close $handle;
+    my $spec = Voxgig::Omni::Runner::loadspec($path);
+    my ( $e, $three, $mark, $ete, $space ) = @{ $spec->{escaped} };
+    my ( $rawe, $rawthree, $rawmark ) = @{ $spec->{raw} };
+
+    # A pattern, a text it matches and a text it does not.
+    my @rows = (
+        [ '\w',         'e',    $e ],
+        [ '^\W$',       $e,     'e' ],
+        [ '\d',         '3',    $three ],
+        [ '^\D$',       $three, '3' ],
+        [ '[\w]',       'e',    $e ],
+        [ '^[^\w]$',    $e,     'e' ],
+        [ '^[\W]$',     $e,     'e' ],
+        [ '[^\W]',      'e',    $e ],
+        [ '[\d]',       '3',    $three ],
+        [ '^[^\d]$',    $three, '3' ],
+        [ '^[\D]$',     $three, '3' ],
+        [ '[^\D]',      '3',    $three ],
+        [ '^[\w.-]+$',  'a.b-c', $e ],
+        [ 'e\w',        'ee',   $mark ],
+        [ 't\b',        $ete,   'ta' ],
+        [ '\bt',        $ete,   'at' ],
+        [ '\Bt',        'at',   $ete ],
+        [ 't\B',        'ta',   $ete ],
+        [ '^[\b]$',     "\b",   'b' ],
+        [ '^\w\s\w$',   $space, 'a-b' ],
+        [ '\w',         'e',    $rawe ],
+        [ '^\W+$',      $rawe,  'e' ],
+        [ '^\D+$',      $rawthree, '3' ],
+        [ '^e\W+$',     $rawmark,  'ee' ],
+    );
+    plan tests => 1 + 2 * scalar(@rows);
+
+    for my $row (@rows) {
+        my ( $pattern, $matched, $unmatched ) = @$row;
+        ok( Voxgig::Omni::Runner::matchval( "/$pattern/", $matched ),    "/$pattern/ matches" );
+        ok( !Voxgig::Omni::Runner::matchval( "/$pattern/", $unmatched ), "/$pattern/ does not match" );
+    }
+
+    # A text perl holds as bytes has ASCII's classes already, and its
+    # pattern is used as written: perl's own match is the answer.
+    my $bytes = "a\xA0";
+    is( Voxgig::Omni::Runner::matchval( '/^\w\s$/', $bytes ), ( $bytes =~ /^\w\s$/ ) ? 1 : 0,
+        'a pattern on bytes is used as written' );
 };

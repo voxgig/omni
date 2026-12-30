@@ -290,7 +290,7 @@ fn parseclass(chars: &[char], pos: &mut usize) -> Result<Node, String> {
 }
 
 fn isword(char: char) -> bool {
-    char.is_alphanumeric() || char == '_'
+    char.is_ascii_alphanumeric() || char == '_'
 }
 
 fn classmatch(items: &[ClassItem], negated: bool, char: char) -> bool {

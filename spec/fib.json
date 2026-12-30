@@ -338,6 +338,27 @@
           },
           {
             "err": true,
+            "in": "é",
+            "match": {
+              "in": "/^\\W+$/"
+            }
+          },
+          {
+            "err": true,
+            "in": "٣",
+            "match": {
+              "in": "/^\\D+$/"
+            }
+          },
+          {
+            "err": true,
+            "in": "é",
+            "match": {
+              "in": "/^e\\W+$/"
+            }
+          },
+          {
+            "err": true,
             "in": -1,
             "match": {
               "err": {

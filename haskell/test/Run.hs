@@ -357,6 +357,26 @@ loadspecReadsUtf8 = do
 expect :: Bool -> String -> IO ()
 expect ok what = if ok then pure () else throwIO (OmniError ("omni: " ++ what))
 
+-- A pattern, a text it matches and a text it does not. The texts are
+-- Strings, spelled with Haskell's escapes: a character past ASCII is one
+-- Char here, as it is however a spec file spells it.
+wordIsAscii :: IO ()
+wordIsAscii =
+  mapM_
+    row
+    [ ("\\w", "e", "\xE9"),
+      ("^\\W$", "\xE9", "e"),
+      ("[\\w]", "e", "\xE9"),
+      ("^[^\\w]$", "\xE9", "e"),
+      ("^[\\w.-]+$", "a.b-c", "\xE9"),
+      ("^[\\w]+$", "a1_", "\x663")
+    ]
+  where
+    row (source, matched, unmatched) = do
+      let pattern = Str ("/" ++ source ++ "/")
+      expect (matchval pattern (Str matched)) ("/" ++ source ++ "/ did not match its text")
+      expect (not (matchval pattern (Str unmatched))) ("/" ++ source ++ "/ matched the other text")
+
 unicodePair :: IO ()
 unicodePair = do
   spec <- loadspec "test/unicode.json"
@@ -875,6 +895,7 @@ main = do
 
   run "reports entry index and id" checkmessage
   run "deepequal: NaN equals NaN, structurally" deepequalNaN
+  run "match: a pattern's \\w is ASCII's" wordIsAscii
 
   extpath <- specfile "ext.json"
   ext <- makeRunner extpath (fibprovider 0) "fib"

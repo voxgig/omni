@@ -115,6 +115,10 @@ primary: fib: {
     { in: { n: 1 }, err: 'not a number' }
     { in: -1, err: true, match: { err: { message: 'negative index' } } }
     { in: 'zz', err: true, match: { in: 'zz', err: { message: '/not a number/' } } }
+    # A pattern's \d and \w are those of ASCII, whatever else the text holds.
+    { in: 'é', err: true, match: { in: '/^\\W+$/' } }
+    { in: '٣', err: true, match: { in: '/^\\D+$/' } }
+    { in: 'e\u0301', err: true, match: { in: '/^e\\W+$/' } }
     # errify must surface a name for the error, whatever the language calls
     # it - a port whose error-to-JSON conversion drops the name fails here.
     { in: -1, err: true, match: { err: { name: '__EXISTS__', message: 'negative index' } } }

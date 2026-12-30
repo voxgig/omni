@@ -38,7 +38,10 @@ A subject is `fn args -> ... end` over a list of JSON values.
 - No Jason, no Poison: `json.ex` parses into native maps (string keys),
   lists, floats, booleans and nil. Elixir gained a built-in JSON module
   only in 1.18; omni supports older releases too.
-- `Regex` provides `/pattern/` matching.
+- `Regex` provides `/pattern/` matching, over the bytes of the text. Its
+  `\w` and `\b` take the letters of Latin-1, where the canonical port takes
+  ASCII's alone, so the runner spells those two out before a pattern is
+  compiled: `\w` does not match `é`.
 - Erlang has no infinite float. A number past the double range, such as
   `1e999`, which the canonical reads as `Infinity`, is read as the whole
   number 2^1024, or its negative. It is a number, every float is below it,

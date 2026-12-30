@@ -36,6 +36,9 @@ A subject is `delegate object Subject(params object[] args)`.
 
 - BCL only: `System.Text.Json` for parsing,
   `System.Text.RegularExpressions` for `/pattern/` matching.
+- .NET's `\d`, `\w` and `\b` take every digit and letter Unicode has, where
+  the canonical port takes ASCII's alone, so the runner spells those three
+  out before `Regex` compiles a pattern: `\w` does not match `é`.
 - Numbers are compared by `double` value, so `int`, `long` and `double`
   results all work.
 - Absence is the `Absent` singleton; `GetPath` returns it for a missing

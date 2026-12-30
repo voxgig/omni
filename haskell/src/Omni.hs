@@ -68,7 +68,7 @@ module Omni
 where
 
 import Control.Exception (Exception, SomeException, displayException, evaluate, fromException, throwIO, try)
-import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
+import Data.Char (isAlphaNum, isAscii, isDigit, isSpace, toLower)
 import Data.List (isInfixOf, isPrefixOf, sortBy)
 import Data.Maybe (fromMaybe, isJust)
 import Numeric (showHex)
@@ -624,7 +624,7 @@ parseClass text =
       other -> IChar other
 
 isWordChar :: Char -> Bool
-isWordChar ch = isAlphaNum ch || '_' == ch
+isWordChar ch = (isAscii ch && isAlphaNum ch) || '_' == ch
 
 classMatch :: [ClassItem] -> Bool -> Char -> Bool
 classMatch items negated ch = hit /= negated

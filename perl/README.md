@@ -39,6 +39,10 @@ A failing check dies with a `Voxgig::Omni::OmniError` object, which
   be told apart. Booleans are `JSON::PP::Boolean` objects, and a subject
   that returns a boolean must return `JSON::PP::true`/`false`.
 - Absence is the `Voxgig::Omni::Absent` singleton; `undef` is a real null.
+- In a pattern, `\d`, `\w` and `\b` are ASCII's, as in the canonical port:
+  `\w` does not match `é`. Perl's own take every digit and letter Unicode
+  has once it holds the pattern or the text as characters, so the runner
+  spells the three out then.
 - Error messages are stripped of Perl's ` at FILE line N.` suffix before
   matching, so `err` expectations stay portable.
 - A number is written with `.`, in the fewest digits that read back,

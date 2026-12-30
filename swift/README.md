@@ -42,6 +42,9 @@ A subject is `([Json]) throws -> Json`.
   string that begins with a combining mark read as JSON reads them. It
   takes JSON's grammar for a number, and refuses a raw control character
   in a string.
-- `NSRegularExpression` (Foundation) provides `/pattern/` matching.
+- `NSRegularExpression` (Foundation) provides `/pattern/` matching. Its
+  `\d`, `\w` and `\b` take every digit and letter Unicode has, where the
+  canonical port takes ASCII's alone, so the runner spells those three out
+  before a pattern is compiled: `\w` does not match `é`.
 - `Json.absent` is a case of the value model, so "absent" and "null" are
   distinct by construction.
