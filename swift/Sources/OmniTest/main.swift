@@ -516,6 +516,22 @@ func checkgrammar() throws {
   }
 }
 
+// A number of many digits is the double nearest to it, and a tie the even one.
+func checknearest() throws {
+  let zeros = String(repeating: "0", count: 800)
+  let tie = "9007199254740993"
+  let text =
+    "[\(tie)\(zeros)e-800,-\(tie)\(zeros)E-800,\(tie).\(zeros),\(tie).\(zeros)1,0.\(zeros)\(tie)\(zeros)e816,"
+    + "1\(zeros)\(zeros)e-1600,\(tie)\(zeros)e99999999999999999999,0.\(zeros)e5,\(tie)]"
+  let got = jsonstr(try Json.parse(text))
+  let want =
+    "[9007199254740992,-9007199254740992,9007199254740992,9007199254740994,9007199254740992,1,null,0,"
+    + "9007199254740992]"
+  guard want == got else {
+    throw OmniError("omni: numbers of many digits were read as \(got)")
+  }
+}
+
 let args = CommandLine.arguments
 if 1 < args.count {
   ONLY = args[1]
@@ -694,6 +710,7 @@ testcase("parse: an escaped surrogate pair is the literal character") { try chec
 testcase("parse: a lone surrogate escape is refused") { try checkunicodelone() }
 testcase("parse: a text is read by scalar, not by grapheme") { try checkscalars() }
 testcase("parse: a number and a string follow JSON's grammar") { try checkgrammar() }
+testcase("parse: a number of many digits is the nearest double") { try checknearest() }
 
 extsuite()
 

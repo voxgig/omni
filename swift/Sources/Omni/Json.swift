@@ -430,10 +430,33 @@ public indirect enum Json {
     }
 
     let span = String(String.UnicodeScalarView(chars[start..<pos]))
-    guard isjsonnumber(chars[start..<pos]), let val = Double(span) else {
+    guard isjsonnumber(chars[start..<pos]), let val = nearest(chars[start..<pos], span) else {
       throw OmniError("omni: bad JSON number [\(span)] at \(start)")
     }
 
     return .num(val)
+  }
+
+  /// Double(String) keeps 768 digits of a number and takes any that follow
+  /// for more than zero, which rounds a tie up. A longer number is handed to
+  /// it without the zeros that end its digits: its exponent counts them.
+  private static func nearest(_ span: ArraySlice<Unicode.Scalar>, _ text: String) -> Double? {
+    guard 768 < span.count else {
+      return Double(text)
+    }
+    let mark = span.firstIndex { "e" == $0 || "E" == $0 } ?? span.endIndex
+    guard var exponent = mark == span.endIndex ? 0 : Int(String(String.UnicodeScalarView(span[(mark + 1)...])))
+    else {
+      return Double(text)
+    }
+    if let point = span[..<mark].firstIndex(of: ".") {
+      exponent -= mark - point - 1
+    }
+    var digits = span[..<mark].filter(isdigit)
+    while 1 < digits.count, "0" == digits.last {
+      digits.removeLast()
+      exponent += 1
+    }
+    return Double(("-" == span.first ? "-" : "") + String(String.UnicodeScalarView(digits)) + "e\(exponent)")
   }
 }

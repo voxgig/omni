@@ -396,6 +396,30 @@ class TestPastTheRange < Minitest::Test
   end
 end
 
+# A long decimal is the double nearest to it, as JSON.parse reads it.
+class TestNearestDouble < Minitest::Test
+  def test_a_long_decimal_is_the_nearest_double
+    half = "0.#{(5**1075).to_s.rjust(1075, '0')}"
+    texts = ['1625719133000773718877082502552499710560631098184449929510912.1',
+             '-1.2585362545511117038842244539346532568808928352333564936716288e61',
+             '8.33471106067187206280162946253665912312409921526614107473559752480396399354327' \
+             '1145114648135177048970945179462432861328126e-30',
+             '4.98409123334238402518710449031331835632802452182482888718653102271367147411902' \
+             '95745176808139831337030045688152313232421875E-30',
+             half, "#{half}1", "-#{half}1", "0.#{'0' * 70}1e71", "1#{'0' * 70}.5e-70", '0.1', '-1.5e300']
+    spec = Dir.mktmpdir do |folder|
+      path = File.join(folder, 'nearest.json')
+      File.write(path, "{\"list\":[#{texts.join(',')}],\"text\":\"#{texts[0]}\"}")
+      VoxgigOmni::Runner.loadspec(path)
+    end
+
+    want = %w[1.625719133000774e+60 -1.2585362545511118e+61 8.334711060671873e-30
+              4.9840912333423844e-30 0 5e-324 -5e-324 1 1 0.1 -1.5e+300]
+    assert_equal "{\"list\":[#{want.join(',')}],\"text\":\"#{texts[0]}\"}", VoxgigOmni::Util.jsonstr(spec)
+    assert(spec['list'].all?(Float))
+  end
+end
+
 # A number's text is JavaScript's String(val), which the canonical writes.
 class TestNumStr < Minitest::Test
   U = VoxgigOmni::Util
