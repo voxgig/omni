@@ -5,9 +5,12 @@
 # groups, from the same spec/fib.json, against the same fib library.
 
 import os
+import tempfile
 import unittest
 
 from voxgig_omni import OmniError, deepequal, makeRunner
+from voxgig_omni.runner import loadspec
+from voxgig_omni.util import jsonstr, numstr
 
 try:
     from .fib import fib, fibinfo, fibrange, fibseq
@@ -315,6 +318,85 @@ class TestDeepEqual(unittest.TestCase):
         self.assertFalse(deepequal(NAN1, 1.0))
         self.assertFalse(deepequal(True, 1))
         self.assertFalse(deepequal(1, 2))
+
+
+class TestPastTheRange(unittest.TestCase):
+    """A whole number past the double range is infinite, as JSON.parse reads it."""
+
+    def test_a_number_past_the_range_is_infinite(self):
+        edge = 2**1024 - 2**970
+        texts = ['1e999', '-1e999', '1e-999', '1' + '0' * 399, '-1' + '0' * 399,
+                 '9' * 5000, str(edge), str(-edge), str(edge - 1), '9007199254740993']
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'range.json')
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write('{"list":[' + ','.join(texts) + ']}')
+            spec = loadspec(path)
+
+        want = ['null', 'null', '0', 'null', 'null', 'null', 'null', 'null',
+                str(edge - 1), '9007199254740993']
+        self.assertEqual('{"list":[' + ','.join(want) + ']}', jsonstr(spec))
+        self.assertEqual(float('inf'), spec['list'][3])
+        self.assertEqual(float('-inf'), spec['list'][4])
+
+
+class TestNotJson(unittest.TestCase):
+    """NaN, Infinity and -Infinity are not JSON: JSON.parse refuses them."""
+
+    def test_a_constant_json_does_not_spell_is_refused(self):
+        texts = ['NaN', 'Infinity', '-Infinity', '[NaN]', '{"a": Infinity}',
+                 '{"a": [1, -Infinity]}']
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'constant.json')
+            for text in texts:
+                with open(path, 'w', encoding='utf-8') as handle:
+                    handle.write(text)
+                with self.assertRaises(ValueError, msg=text):
+                    loadspec(path)
+
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write('{"a": ["NaN", "Infinity", null, true]}')
+            self.assertEqual({'a': ['NaN', 'Infinity', None, True]}, loadspec(path))
+
+
+class TestNumStr(unittest.TestCase):
+    """A number's text is JavaScript's String(val), which the canonical writes."""
+
+    def test_a_numbers_text_is_javascripts(self):
+        for val, want in [
+            (0.1, '0.1'),
+            (1.5, '1.5'),
+            (-2.25, '-2.25'),
+            (0.1 + 0.2, '0.30000000000000004'),
+            (123456.789, '123456.789'),
+            (12345678.9, '12345678.9'),
+            (0.05, '0.05'),
+            (0.000001, '0.000001'),
+            (1e-7, '1e-7'),
+            (-1.5e-10, '-1.5e-10'),
+            (1e21, '1e+21'),
+            (1e23, '1e+23'),
+            (-1e30, '-1e+30'),
+            (123456789012345680000.0, '123456789012345680000'),
+            (999999999999999900000.0, '999999999999999900000'),
+            (9007199254740992.0, '9007199254740992'),
+            (9007199254740994.0, '9007199254740994'),
+            (5e-324, '5e-324'),
+            (1e-323, '1e-323'),
+            (1.7976931348623157e308, '1.7976931348623157e+308'),
+            (7.120236347223045e-307, '7.120236347223045e-307'),
+            # A tie between the nearest texts: the even one.
+            (2.9802322387695312e-8, '2.9802322387695312e-8'),
+            (1000000000000000.25, '1000000000000000.2'),
+            (5.0, '5'),
+            (-0.0, '0'),
+            (float('inf'), 'null'),
+            (float('-inf'), 'null'),
+            (NAN1, 'null'),
+        ]:
+            self.assertEqual(numstr(val), want)
+
+        self.assertEqual(jsonstr([0.1, 1e-7, 1e21, -1.5e300]), '[0.1,1e-7,1e+21,-1.5e+300]')
 
 
 if __name__ == '__main__':

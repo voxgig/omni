@@ -48,7 +48,8 @@ release once at the end.
 
 ## Notes
 
-- C99 plus POSIX `<regex.h>`. No third-party libraries.
+- C99 plus POSIX.1-2008: `<regex.h>`, and `newlocale` and `uselocale` from
+  `<locale.h>`. No third-party libraries.
 - Patterns are POSIX ERE. `\d`, `\w`, `\s` and their negations are
   translated to POSIX classes first; lookaround and lazy quantifiers are
   not available.
@@ -60,8 +61,10 @@ release once at the end.
   other UTF-8 ports; see `DOCS.md`, per-port variance.
 - A number is read and written with `.`, in the fewest digits that read
   back, whatever the process's locale, and a text `err` expectation
-  ignores the case of ASCII letters only. A pattern still follows the
-  locale, as POSIX patterns do: once a UTF-8 locale is set, `\w`, `\d`
-  and a range take in characters past ASCII. `make test` runs the suite a
-  second time in a locale with a decimal comma, which
+  ignores the case of ASCII letters only. A pattern is compiled and run
+  in the `C` locale, set for the calling thread alone and put back after,
+  so it matches the same text whatever the process's locale. A character
+  past ASCII is matched as its bytes: `.` and a negated class take one
+  byte of it, where the canonical takes the character. `make test` runs
+  the suite a second time in a locale with a decimal comma, which
   `tools/comma_locale.sh` builds where the system has none.

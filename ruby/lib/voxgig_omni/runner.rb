@@ -46,9 +46,25 @@ module VoxgigOmni
 
     # Load a spec: a path to a JSON file, or an already-parsed object.
     def loadspec(specref)
-      return JSON.parse(File.read(specref, encoding: 'UTF-8')) if specref.is_a?(String)
+      return widen(JSON.parse(File.read(specref, encoding: 'UTF-8'))) if specref.is_a?(String)
 
       specref
+    end
+
+    # From this magnitude up a whole number rounds to a float that is not finite.
+    PASTRANGE = 2**1024 - 2**970
+
+    # A whole number past the double range is infinite, as JSON.parse reads it.
+    def widen(val)
+      case val
+      when Integer
+        return val if val.abs < PASTRANGE
+
+        val.negative? ? -Float::INFINITY : Float::INFINITY
+      when Array then val.map! { |item| widen(item) }
+      when Hash then val.transform_values! { |item| widen(item) }
+      else val
+      end
     end
 
     # Read the spec's format version from its optional top-level OMNI

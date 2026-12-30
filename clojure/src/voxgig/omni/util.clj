@@ -4,7 +4,8 @@
 ;; library, including libraries that provide these same operations.
 
 (ns voxgig.omni.util
-  (:require [clojure.string :as string]))
+  (:require [clojure.string :as string])
+  (:import [java.math BigDecimal MathContext RoundingMode]))
 
 (def NULLMARK "__NULL__")     ;; Value is JSON null.
 (def UNDEFMARK "__UNDEF__")   ;; Value is not present.
@@ -94,6 +95,43 @@
 
     :else (= a b)))
 
+;; The fewest digits that read back as the double. The doubles below a power
+;; of two lie closer than those above it, so the text one step the other way
+;; may read back where the nearest does not.
+(defn- shortest ^BigDecimal [^double mag]
+  (let [exact (BigDecimal. mag)]
+    (loop [places 1]
+      (let [near (.round exact (MathContext. (int places) RoundingMode/HALF_EVEN))
+            other (if (neg? (.compareTo near exact))
+                    (.add near (.ulp near))
+                    (.subtract near (.ulp near)))]
+        (cond
+          (or (== mag (.doubleValue near)) (<= 17 places)) near
+          (== mag (.doubleValue other)) other
+          :else (recur (inc places)))))))
+
+;; Lay a number out as JavaScript's String(val) does. Double/toString has a
+;; layout of its own, and writes the smallest double as 4.9E-324.
+(defn- jsnum [^double val]
+  (let [near (.stripTrailingZeros (shortest (Math/abs val)))
+        digits (str (.unscaledValue near))
+        size (count digits)
+        point (- size (.scale near))
+        sign (if (neg? val) "-" "")]
+    (cond
+      (<= size point 21)
+      (str sign digits (string/join (repeat (- point size) "0")))
+
+      (< 0 point 22)
+      (str sign (subs digits 0 point) "." (subs digits point))
+
+      (< -6 point 1)
+      (str sign "0." (string/join (repeat (- point) "0")) digits)
+
+      :else
+      (str sign (subs digits 0 1) (if (< 1 size) (str "." (subs digits 1)) "")
+           (if (< point 1) "e-" "e+") (Math/abs (long (dec point)))))))
+
 ;; Render a number the same way in every port: 5.0 prints as 5.
 (defn numstr [val]
   (let [asdouble (double val)]
@@ -101,7 +139,7 @@
       (or (Double/isNaN asdouble) (Double/isInfinite asdouble)) "null"
       (and (== asdouble (Math/rint asdouble)) (< (Math/abs asdouble) 9007199254740992.0))
       (str (long asdouble))
-      :else (str asdouble))))
+      :else (jsnum asdouble))))
 
 ;; Render a string as a JSON string literal.
 (defn quote-str [^String val]

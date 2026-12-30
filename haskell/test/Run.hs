@@ -453,7 +453,18 @@ numberGrammar = do
         ("123456.789", "123456.789"),
         ("1." ++ replicate 70 '0', "1"),
         ("0." ++ replicate 69 '0' ++ "1", "1e-70"),
-        ("1e999", "null")
+        ("1e999", "null"),
+        ("-1e999", "null"),
+        ("1e-999", "0"),
+        ('1' : replicate 399 '0', "null"),
+        -- An exponent past the machine integer, which 'reads' takes for infinity.
+        ("1e99999999999999999999", "null"),
+        ("-1e99999999999999999999", "null"),
+        ("1e-99999999999999999999", "0"),
+        ("-1e-99999999999999999999", "0"),
+        ("0e99999999999999999999", "0"),
+        ("0.000e+99999999999999999999", "0"),
+        ("1e00000000000000000002", "100")
       ]
     reads' (text, written) =
       let got = either id jsonstr (parse ("[" ++ text ++ "]"))

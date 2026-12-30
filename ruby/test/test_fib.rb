@@ -5,6 +5,7 @@
 # groups, from the same spec/fib.json, against the same fib library.
 
 require 'minitest/autorun'
+require 'tmpdir'
 
 require_relative '../lib/voxgig_omni'
 require_relative 'fib'
@@ -372,5 +373,68 @@ class TestDeepEqual < Minitest::Test
 
   def test_different_numbers_are_not_equal
     refute U.deepequal(1, 2)
+  end
+end
+
+# A whole number past the double range is infinite, as JSON.parse reads it.
+class TestPastTheRange < Minitest::Test
+  def test_a_number_past_the_range_is_infinite
+    edge = 2**1024 - 2**970
+    texts = ['1e999', '-1e999', '1e-999', "1#{'0' * 399}", "-1#{'0' * 399}", '9' * 5000,
+             edge.to_s, (-edge).to_s, (edge - 1).to_s, '9007199254740993']
+    spec = Dir.mktmpdir do |folder|
+      path = File.join(folder, 'range.json')
+      File.write(path, "{\"list\":[#{texts.join(',')}]}")
+      VoxgigOmni::Runner.loadspec(path)
+    end
+
+    want = ['null', 'null', '0', 'null', 'null', 'null', 'null', 'null', (edge - 1).to_s,
+            '9007199254740993']
+    assert_equal "{\"list\":[#{want.join(',')}]}", VoxgigOmni::Util.jsonstr(spec)
+    assert_equal Float::INFINITY, spec['list'][3]
+    assert_equal(-Float::INFINITY, spec['list'][4])
+  end
+end
+
+# A number's text is JavaScript's String(val), which the canonical writes.
+class TestNumStr < Minitest::Test
+  U = VoxgigOmni::Util
+
+  def test_a_numbers_text_is_javascripts
+    [
+      [0.1, '0.1'],
+      [1.5, '1.5'],
+      [-2.25, '-2.25'],
+      [0.1 + 0.2, '0.30000000000000004'],
+      [123_456.789, '123456.789'],
+      [12_345_678.9, '12345678.9'],
+      [0.05, '0.05'],
+      [0.000001, '0.000001'],
+      [1e-7, '1e-7'],
+      [-1.5e-10, '-1.5e-10'],
+      [1e21, '1e+21'],
+      [1e23, '1e+23'],
+      [-1e30, '-1e+30'],
+      [123_456_789_012_345_680_000.0, '123456789012345680000'],
+      [999_999_999_999_999_900_000.0, '999999999999999900000'],
+      [9_007_199_254_740_992.0, '9007199254740992'],
+      [9_007_199_254_740_994.0, '9007199254740994'],
+      [5e-324, '5e-324'],
+      [1e-323, '1e-323'],
+      [1.7976931348623157e308, '1.7976931348623157e+308'],
+      [7.120236347223045e-307, '7.120236347223045e-307'],
+      # A tie between the nearest texts: the even one.
+      [2.9802322387695312e-8, '2.9802322387695312e-8'],
+      [1_000_000_000_000_000.25, '1000000000000000.2'],
+      [5.0, '5'],
+      [-0.0, '0'],
+      [Float::INFINITY, 'null'],
+      [-Float::INFINITY, 'null'],
+      [Float::NAN, 'null']
+    ].each do |val, want|
+      assert_equal want, U.numstr(val)
+    end
+
+    assert_equal '[0.1,1e-7,1e+21,-1.5e+300]', U.jsonstr([0.1, 1e-7, 1e21, -1.5e300])
   end
 end

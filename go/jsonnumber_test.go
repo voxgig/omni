@@ -6,6 +6,8 @@ package omni_test
 import (
 	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -104,5 +106,37 @@ func TestJsonNumberRunner(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `{"offset":5}`) || strings.Contains(err.Error(), `"5"`) {
 		t.Fatalf("the expected number must print unquoted: %v", err)
+	}
+}
+
+// A number past the double range loads as infinite, as JSON.parse reads it,
+// and every number of the spec is still a float64.
+func TestLoadSpecPastTheRange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "range.json")
+	text := `{"list":[1e999,-1e999,1e-999,1` + strings.Repeat("0", 399) + `,2.5,7]}`
+	if err := os.WriteFile(path, []byte(text), 0o600); nil != err {
+		t.Fatal(err)
+	}
+
+	spec, err := omni.LoadSpec(path)
+	if nil != err {
+		t.Fatalf("LoadSpec: %v", err)
+	}
+
+	want := []float64{math.Inf(1), math.Inf(-1), 0, math.Inf(1), 2.5, 7}
+	for index, item := range spec.(map[string]any)["list"].([]any) {
+		if num, is := item.(float64); !is || num != want[index] {
+			t.Errorf("list[%d] is %#v, want %v", index, item, want[index])
+		}
+	}
+	if got := omni.JsonStr(spec); `{"list":[null,null,0,null,2.5,7]}` != got {
+		t.Errorf("the spec was written as %s", got)
+	}
+
+	if err := os.WriteFile(path, []byte(`{"list":[1e999,]}`), 0o600); nil != err {
+		t.Fatal(err)
+	}
+	if _, err := omni.LoadSpec(path); nil == err || !strings.Contains(err.Error(), "omni: cannot parse spec: ") {
+		t.Errorf("a spec that is not JSON must be refused, got %v", err)
 	}
 }

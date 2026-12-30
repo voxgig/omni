@@ -421,9 +421,22 @@ parseNumber text =
   let (run, rest) = span (\ch -> isDigit ch || '.' == ch || 'e' == ch || 'E' == ch || '-' == ch || '+' == ch) text
    in if not (isJsonNumber run)
         then Left ("omni: bad JSON number [" ++ run ++ "]")
-        else case reads run :: [(Double, String)] of
-          [(value, "")] -> Right (Num value, rest)
+        else case (farOut run, reads run :: [(Double, String)]) of
+          (Just value, _) -> Right (Num value, rest)
+          (_, [(value, "")]) -> Right (Num value, rest)
           _ -> Left ("omni: bad JSON number [" ++ run ++ "]")
+
+-- | A number whose exponent does not fit a machine Int. 'reads' takes every
+-- one of those for infinity; it is zero where the exponent is negative or
+-- the digits before it are all zero.
+farOut :: String -> Maybe Double
+farOut run = case break (\ch -> 'e' == ch || 'E' == ch) run of
+  (mantissa, _ : power)
+    | 18 < length (dropWhile ('0' ==) (dropWhile (not . isDigit) power)) ->
+        let sign = if take 1 mantissa == "-" then -1 else 1
+            nothing = take 1 power == "-" || all (not . (`elem` "123456789")) mantissa
+         in Just (if nothing then sign * 0 else sign / 0)
+  _ -> Nothing
 
 -- | Load a spec: a path to a JSON file.
 loadspec :: String -> IO Json

@@ -475,6 +475,91 @@ fn checkmessage() !void {
     report(label, null);
 }
 
+// A number's text is JavaScript's String(val), which the canonical writes.
+fn checknumstr() !void {
+    const label = "numstr: a number's text is JavaScript's";
+    if (!wanted(label)) {
+        return;
+    }
+
+    const cases = [_]struct { f64, []const u8 }{
+        .{ 0.1, "0.1" },
+        .{ 1.5, "1.5" },
+        .{ -2.25, "-2.25" },
+        .{ 0.30000000000000004, "0.30000000000000004" },
+        .{ 123456.789, "123456.789" },
+        .{ 12345678.9, "12345678.9" },
+        .{ 0.05, "0.05" },
+        .{ 0.000001, "0.000001" },
+        .{ 1e-7, "1e-7" },
+        .{ -1.5e-10, "-1.5e-10" },
+        .{ 1e21, "1e+21" },
+        .{ 1e23, "1e+23" },
+        .{ -1e30, "-1e+30" },
+        .{ 123456789012345680000.0, "123456789012345680000" },
+        .{ 999999999999999900000.0, "999999999999999900000" },
+        .{ 9007199254740992.0, "9007199254740992" },
+        .{ 9007199254740994.0, "9007199254740994" },
+        .{ 5e-324, "5e-324" },
+        .{ 1e-323, "1e-323" },
+        .{ 1.7976931348623157e308, "1.7976931348623157e+308" },
+        .{ 7.120236347223045e-307, "7.120236347223045e-307" },
+        // A tie between the nearest texts: the even one.
+        .{ 2.9802322387695312e-8, "2.9802322387695312e-8" },
+        .{ 1000000000000000.25, "1000000000000000.2" },
+        .{ 5.0, "5" },
+        .{ -0.0, "0" },
+        .{ std.math.inf(f64), "null" },
+        .{ -std.math.inf(f64), "null" },
+        .{ std.math.nan(f64), "null" },
+    };
+
+    for (cases) |case| {
+        const got = try omni.numstr(ALLOC, case[0]);
+        if (!std.mem.eql(u8, case[1], got)) {
+            report(label, try std.fmt.allocPrint(
+                ALLOC,
+                "omni: expected {s} but got {s}",
+                .{ case[1], got },
+            ));
+            return;
+        }
+    }
+
+    report(label, null);
+}
+
+// A number past the double range is infinite, and a whole one past 64 bits
+// is the nearest double, as JSON.parse reads them.
+fn checkrange(io: std.Io) !void {
+    const label = "loadspec: a number past the double range, or past 64 bits";
+    if (!wanted(label)) {
+        return;
+    }
+
+    const want = "[null,null,0,null,9223372036854776000,-9223372036854776000" ++
+        ",18446744073709552000,1.2345678901234568e+29,2.5,7]";
+
+    const spec = omni.loadspec(ALLOC, io, "test/range.json") catch {
+        report(label, "omni: the spec was refused");
+        return;
+    };
+    for (spec.array.items) |item| {
+        if (!omni.isnum(item)) {
+            report(label, "omni: a number was read as another kind");
+            return;
+        }
+    }
+
+    const got = try omni.jsonstr(ALLOC, spec);
+    if (!std.mem.eql(u8, want, got)) {
+        report(label, try std.fmt.allocPrint(ALLOC, "omni: written as {s}", .{got}));
+        return;
+    }
+
+    report(label, null);
+}
+
 // deepequal is structural, not IEEE: NaN equals NaN. Nothing in
 // spec/fib.json can pin that - JSON has no NaN literal - so the contract
 // is pinned here instead.
@@ -1184,6 +1269,8 @@ pub fn main(init: std.process.Init) !void {
 
     try checkmessage();
     try checknan();
+    try checknumstr();
+    try checkrange(init.io);
     try extsuite(init.io);
     try livesuite();
 

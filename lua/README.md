@@ -42,6 +42,8 @@ subject error.
   map. The value model is therefore explicit: `u.NULL` and `u.ABSENT` are
   sentinel values, and every container is tagged by `u.map{}` / `u.list{}`.
   A subject that returns a map or list must build it with those.
+- A text `err` expectation folds the letters A to Z only, whatever the
+  locale. Canonical `toLowerCase` folds every letter Unicode has.
 - A number is written with `.`, in the fewest digits that read back,
   whatever the process's locale. `make test` runs the suite a second time
   in a locale with a decimal comma, which `tools/comma_locale.sh` builds

@@ -227,6 +227,46 @@
     (checkdeepequal "true, 1" (u/deepequal true 1) false)
     (checkdeepequal "1, 2" (u/deepequal 1 2) false)))
 
+;; A number's text is JavaScript's String(val), which the canonical writes.
+(defn checknumstr []
+  (doseq [[val want] [[0.1 "0.1"]
+                      [1.5 "1.5"]
+                      [-2.25 "-2.25"]
+                      [0.30000000000000004 "0.30000000000000004"]
+                      [123456.789 "123456.789"]
+                      [12345678.9 "12345678.9"]
+                      [0.05 "0.05"]
+                      [0.000001 "0.000001"]
+                      [1e-7 "1e-7"]
+                      [-1.5e-10 "-1.5e-10"]
+                      [1e21 "1e+21"]
+                      [1e23 "1e+23"]
+                      [-1e30 "-1e+30"]
+                      [123456789012345680000.0 "123456789012345680000"]
+                      [999999999999999900000.0 "999999999999999900000"]
+                      [9007199254740992.0 "9007199254740992"]
+                      [9007199254740994.0 "9007199254740994"]
+                      [Double/MIN_VALUE "5e-324"]
+                      [(* 2 Double/MIN_VALUE) "1e-323"]
+                      [1.7976931348623157e308 "1.7976931348623157e+308"]
+                      [7.120236347223045e-307 "7.120236347223045e-307"]
+                      ;; A tie between the nearest texts: the even one.
+                      [2.9802322387695312e-8 "2.9802322387695312e-8"]
+                      [1000000000000000.25 "1000000000000000.2"]
+                      [5.0 "5"]
+                      [-0.0 "0"]
+                      [7 "7"]
+                      [Double/POSITIVE_INFINITY "null"]
+                      [Double/NEGATIVE_INFINITY "null"]
+                      [Double/NaN "null"]]]
+    (let [got (u/numstr val)]
+      (when (not= want got)
+        (throw (IllegalStateException. (str "omni: expected " want " but got " got))))))
+
+  (let [got (u/jsonstr [0.1 1e-7 1e21 -1.5e300])]
+    (when (not= "[0.1,1e-7,1e+21,-1.5e+300]" got)
+      (throw (IllegalStateException. (str "omni: a list of numbers was written as " got))))))
+
 ;; JSON spells a number one way: an optional '-', a whole part with no
 ;; leading zero, an optional fraction, an optional exponent. parseDouble reads
 ;; more than that, so the texts it would take are named here.
@@ -267,6 +307,14 @@
     (testcase "info" #(runset (spec-set "info") FIBINFO))
     (testcase "nulls" #(runsetflags (spec-set "nulls") {:null false} FIBINFO))
     (testcase "error" #(runset (spec-set "error") FIB))
+    ;; In Turkish the lower case of I is not i: a text expectation must fold
+    ;; the same letters whatever the locale.
+    (testcase "error: a text expectation folds letters the same in every locale"
+              #(let [before (java.util.Locale/getDefault)]
+                 (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+                 (try
+                   (runset (spec-set "error") FIB)
+                   (finally (java.util.Locale/setDefault before)))))
     (testcase "errcode" #((:runset RC) ((:set RC) "errcode") FIB))
     (testcase "match" #(runset (spec-set "match") FIB))
     (testcase "matchinfo" #(runset (spec-set "matchinfo") FIBINFO))
@@ -323,6 +371,7 @@
 
     (testcase "reports entry index and id" checkmessage)
     (testcase "deepequal: NaN equals NaN, plain and nested" checknan)
+    (testcase "numstr: a number's text is JavaScript's" checknumstr)
     (testcase "parse: a number is spelled as JSON spells it" checknumbergrammar)
 
     (doseq [[name body] (ext/cases specfile)]

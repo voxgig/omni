@@ -46,6 +46,14 @@ local ENTRYFIELDS = { 'in', 'args', 'ctx', 'out', 'err', 'match', 'client', 'id'
 local CAPFIELDS = { fn = 'fn', wait = 'wait' }
 
 -- Linear membership check (Lua has no Array#includes).
+-- The letters A to Z in lower case. string.lower follows the locale: in
+-- Turkish it leaves I as it is.
+local function fold(text)
+  return (text:gsub('[A-Z]', function(letter)
+    return string.char(letter:byte() + 32)
+  end))
+end
+
 local function contains(list, value)
   for _, item in ipairs(list) do
     if item == value then
@@ -260,7 +268,7 @@ function M.matchval(check, base)
       return regex.find(want:sub(2, #want - 1), basestr)
     end
 
-    return nil ~= basestr:lower():find(want:lower(), 1, true)
+    return nil ~= fold(basestr):find(fold(want), 1, true)
   end
 
   return u.deepequal(want, base)

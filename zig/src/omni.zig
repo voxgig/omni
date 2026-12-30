@@ -285,7 +285,58 @@ pub fn numstr(alloc: std.mem.Allocator, val: f64) ![]const u8 {
     if (val == @trunc(val) and @abs(val) < 9007199254740992.0) {
         return std.fmt.allocPrint(alloc, "{d}", .{@as(i64, @intFromFloat(val))});
     }
-    return std.fmt.allocPrint(alloc, "{d}", .{val});
+    return jsnum(alloc, val);
+}
+
+// Lay a number out as JavaScript's String(val) does. Zig's {d} never writes
+// an exponent and {e} always does; both give the fewest digits that read back.
+fn jsnum(alloc: std.mem.Allocator, val: f64) error{OutOfMemory}![]const u8 {
+    var buf: [64]u8 = undefined;
+    const text = std.fmt.bufPrint(&buf, "{e}", .{@abs(val)}) catch unreachable;
+    const mark = std.mem.indexOfScalar(u8, text, 'e').?;
+    const point = (std.fmt.parseInt(i32, text[mark + 1 ..], 10) catch unreachable) + 1;
+
+    var digits: [32]u8 = undefined;
+    var count: usize = 0;
+    for (text[0..mark]) |ch| {
+        if ('.' != ch) {
+            digits[count] = ch;
+            count += 1;
+        }
+    }
+    const len: i32 = @intCast(count);
+
+    var out: std.ArrayList(u8) = .empty;
+    if (val < 0) {
+        try out.append(alloc, '-');
+    }
+
+    if (len <= point and point <= 21) {
+        try out.appendSlice(alloc, digits[0..count]);
+        try out.appendNTimes(alloc, '0', @intCast(point - len));
+    } else if (0 < point and point <= 21) {
+        const at: usize = @intCast(point);
+        try out.appendSlice(alloc, digits[0..at]);
+        try out.append(alloc, '.');
+        try out.appendSlice(alloc, digits[at..count]);
+    } else if (-6 < point and point <= 0) {
+        try out.appendSlice(alloc, "0.");
+        try out.appendNTimes(alloc, '0', @intCast(-point));
+        try out.appendSlice(alloc, digits[0..count]);
+    } else {
+        try out.append(alloc, digits[0]);
+        if (1 < count) {
+            try out.append(alloc, '.');
+            try out.appendSlice(alloc, digits[1..count]);
+        }
+        const power = try std.fmt.allocPrint(alloc, "e{s}{d}", .{
+            if (point < 1) "-" else "+",
+            @abs(point - 1),
+        });
+        try out.appendSlice(alloc, power);
+    }
+
+    return out.toOwnedSlice(alloc);
 }
 
 /// Render a string as a JSON string literal.
@@ -520,9 +571,23 @@ pub fn loadspec(alloc: std.mem.Allocator, io: std.Io, path: []const u8) !Json {
         return error.CannotReadSpec;
     };
 
-    const parsed = try std.json.parseFromSlice(Json, alloc, text, .{});
+    var parsed = try std.json.parseFromSlice(Json, alloc, text, .{});
+    widen(&parsed.value);
 
     return parsed.value;
+}
+
+// std.json hands back the text of a number that is not finite, or is whole
+// and past 64 bits: each becomes the double it spells, as JSON.parse reads it.
+fn widen(val: *Json) void {
+    switch (val.*) {
+        .number_string => |text| val.* = .{
+            .float = std.fmt.parseFloat(f64, text) catch std.math.nan(f64),
+        },
+        .array => |*list| for (list.items) |*item| widen(item),
+        .object => |*map| for (map.values()) |*item| widen(item),
+        else => {},
+    }
 }
 
 /// Find `primary.<name>`, then `<name>`, then the whole spec.

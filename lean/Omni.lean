@@ -113,17 +113,71 @@ def jbool (val : Bool) : Json := Json.bool val
 def jlist (entries : List Json) : Json := Json.arr entries.toArray
 def jmap (entries : List (String × Json)) : Json := Json.mkObj entries
 
+/-- The fewest digits that read back as a finite double above zero, as a whole
+number and the power of ten that scales it. Lean prints a Float to six places
+and no further, so the digits are worked out here, in whole numbers. -/
+private def shortest (mag : Float) : Nat × Int := Id.run do
+  let bits : Nat := mag.toBits.toNat
+  let frac : Nat := bits % 2 ^ 52
+  let bexp : Nat := bits / 2 ^ 52 % 2 ^ 11
+  let mant : Nat := if bexp == 0 then frac else frac + 2 ^ 52
+  let exp : Int := (if bexp == 0 then 1 else (bexp : Int)) - 1075
+  -- Counted in 10^scale, the double is `whole` and the next one up is `gap` on.
+  let gap : Nat := if exp < 0 then 5 ^ exp.natAbs else 2 ^ exp.natAbs
+  let scale : Int := if exp < 0 then exp else 0
+  let whole := mant * gap
+  -- A text reads back as the double from half way to each neighbour, and from
+  -- the half-way mark itself where the double's last bit is even. The
+  -- neighbour below a power of two is half as far off. Counted in quarters.
+  let low := 4 * whole - (if frac == 0 && 1 < bexp then gap else 2 * gap)
+  let high := 4 * whole + 2 * gap
+  let reads (text : Nat) : Bool :=
+    if mant % 2 == 0 then low <= text && text <= high else low < text && text < high
+  let len := (Nat.repr whole).length
+  for prec in [1:18] do
+    if len <= prec then
+      return (whole, scale)
+    let step := 10 ^ (len - prec)
+    let quot := whole / step
+    let rest := whole % step
+    let up := step < 2 * rest || (step == 2 * rest && quot % 2 == 1)
+    let near := if up then quot + 1 else quot
+    if reads (4 * near * step) then
+      return (near, scale + (len - prec : Nat))
+    -- Below a power of two the nearest text can fall outside while the one a
+    -- step the other way reads back.
+    let other := if up then quot else quot + 1
+    if reads (4 * other * step) then
+      return (other, scale + (len - prec : Nat))
+  return (whole, scale)
+
+/-- Lay a number out as JavaScript's String(val) does. The digits are a list
+of characters: `String.take` and `String.drop` answer a `String.Slice` from
+v4.32 on, and a consumer on that toolchain builds this file too. -/
+private def jsnum (val : Float) : String :=
+  let (num, scale) := shortest val.abs
+  let text := (Nat.repr num).toList
+  let digits := (text.reverse.dropWhile (· == '0')).reverse
+  let count : Int := digits.length
+  let point : Int := text.length + scale
+  let zeros (many : Int) : List Char := List.replicate many.toNat '0'
+  let laid :=
+    if count <= point && point <= 21 then
+      digits ++ zeros (point - count)
+    else if 0 < point && point <= 21 then
+      digits.take point.toNat ++ '.' :: digits.drop point.toNat
+    else if -6 < point && point <= 0 then
+      '0' :: '.' :: (zeros (-point) ++ digits)
+    else
+      digits.take 1 ++ (if 1 < count then '.' :: digits.drop 1 else []) ++
+        (if point < 1 then "e-" else "e+").toList ++ (toString (point - 1).natAbs).toList
+  (if val < 0 then "-" else "") ++ String.mk laid
+
 /-- Render a number the same way in every port: 5.0 prints as 5. -/
 def numstr (val : Float) : String :=
   if val.isNaN || val.isInf then "null"
-  else
-    -- Lean prints a Float as "5.000000"; trim to the shortest exact form,
-    -- so that 5.0 renders as 5 in every port.
-    let text := toString val
-    if text.contains '.' then
-      let trimmed := text.dropRightWhile (· == '0')
-      if trimmed.endsWith "." then trimmed.dropRight 1 else trimmed
-    else text
+  else if val == 0 then "0"
+  else jsnum val
 
 /-- Render a string as a JSON string literal. -/
 def quote (val : String) : String :=
@@ -1122,9 +1176,53 @@ private partial def combineSurrogates (chars : List Char) (out : String) : Excep
   | '\\' :: ch :: rest => combineSurrogates rest ((out.push '\\').push ch)
   | ch :: rest => combineSurrogates rest (out.push ch)
 
+/-- A number whose exponent is further out than its digits could bring back
+is zero, or past the double range, whatever the digits. `Json.parse` raises
+ten to the exponent before it looks: that takes seconds at nine digits, and
+past 2^32 it stops the process. Such an exponent is handed on as the nearest
+one that still reads the same, and the digits before it as they are. -/
+private partial def boundExponents (chars : List Char) (instr : Bool) (out : String) : String :=
+  match chars with
+  | [] => out
+  | '\\' :: ch :: rest =>
+    if instr then boundExponents rest instr ((out.push '\\').push ch)
+    else boundExponents (ch :: rest) instr (out.push '\\')
+  | '"' :: rest => boundExponents rest (!instr) (out.push '"')
+  | ch :: rest =>
+    if instr || !ch.isDigit then boundExponents rest instr (out.push ch)
+    else
+      let (whole, afterwhole) := (ch :: rest).span Char.isDigit
+      let (frac, afterfrac) :=
+        match afterwhole with
+        | '.' :: more =>
+          let (digits, tail) := more.span Char.isDigit
+          ('.' :: digits, tail)
+        | _ => ([], afterwhole)
+      let mantissa := whole ++ frac
+      let (mark, aftermark) :=
+        match afterfrac with
+        | 'e' :: more => (['e'], more)
+        | 'E' :: more => (['E'], more)
+        | _ => ([], afterfrac)
+      let (sign, aftersign) :=
+        match aftermark with
+        | '-' :: more => (['-'], more)
+        | '+' :: more => (['+'], more)
+        | _ => ([], aftermark)
+      let (power, afterpower) := aftersign.span Char.isDigit
+      if mark.isEmpty || power.isEmpty then
+        boundExponents afterfrac instr (out ++ String.mk mantissa)
+      else
+        -- Compared as text: an exponent's digits may run to any length.
+        let size := String.mk (power.dropWhile (· == '0'))
+        let limit := toString (mantissa.length + 400)
+        let far := limit.length < size.length || (limit.length == size.length && limit < size)
+        let near := if far then limit.toList else power
+        boundExponents afterpower instr (out ++ String.mk (mantissa ++ mark ++ sign ++ near))
+
 /-- Parse JSON text, with escaped surrogate pairs read as JSON.parse reads them. -/
 def parse (text : String) : Except String Json :=
-  combineSurrogates text.toList "" >>= Json.parse
+  combineSurrogates (boundExponents text.toList false "").toList "" >>= Json.parse
 
 /-- Load a spec: a path to a JSON file. -/
 def loadspec (path : String) : IO Json := do

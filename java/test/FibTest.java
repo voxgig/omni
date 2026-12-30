@@ -19,6 +19,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class FibTest {
@@ -186,6 +187,17 @@ public final class FibTest {
     testcase(
         "nulls", () -> R.runsetflags(R.set("nulls"), Runner.flags("null", false), FIBINFO));
     testcase("error", () -> R.runset(R.set("error"), FIB));
+    // In Turkish the lower case of I is not i: a text expectation must fold
+    // the same letters whatever the locale.
+    testcase("error: a text expectation folds letters the same in every locale", () -> {
+      Locale before = Locale.getDefault();
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+      try {
+        R.runset(R.set("error"), FIB);
+      } finally {
+        Locale.setDefault(before);
+      }
+    });
     testcase("errcode", () -> RC.runset(RC.set("errcode"), FIB));
     testcase("match", () -> R.runset(R.set("match"), FIB));
     testcase("matchinfo", () -> R.runset(R.set("matchinfo"), FIBINFO));
@@ -227,6 +239,7 @@ public final class FibTest {
     testcase("reports entry index and id", FibTest::checkmessage);
 
     testcase("deepequal: NaN equals NaN, structurally", FibTest::deepequalNaN);
+    testcase("numstr: a number's text is JavaScript's", FibTest::numstrJavaScript);
 
     testcase("parse: a number is spelled as JSON spells it", FibTest::numbergrammar);
 
@@ -521,6 +534,49 @@ public final class FibTest {
       Object got = ((List<?>) Json.parse("[" + entry[0] + "]")).get(0);
       require(entry[1].equals(got), "[" + entry[0] + "] was read as " + got);
     }
+  }
+
+  // A number's text is JavaScript's String(val), which the canonical writes.
+  static void numstrJavaScript() {
+    Object[][] cases = {
+      {0.1, "0.1"},
+      {1.5, "1.5"},
+      {-2.25, "-2.25"},
+      {0.30000000000000004, "0.30000000000000004"},
+      {123456.789, "123456.789"},
+      {12345678.9, "12345678.9"},
+      {0.05, "0.05"},
+      {0.000001, "0.000001"},
+      {1e-7, "1e-7"},
+      {-1.5e-10, "-1.5e-10"},
+      {1e21, "1e+21"},
+      {1e23, "1e+23"},
+      {-1e30, "-1e+30"},
+      {123456789012345680000.0, "123456789012345680000"},
+      {999999999999999900000.0, "999999999999999900000"},
+      {9007199254740992.0, "9007199254740992"},
+      {9007199254740994.0, "9007199254740994"},
+      {Double.MIN_VALUE, "5e-324"},
+      {2 * Double.MIN_VALUE, "1e-323"},
+      {1.7976931348623157e308, "1.7976931348623157e+308"},
+      {7.120236347223045e-307, "7.120236347223045e-307"},
+      // A tie between the nearest texts: the even one.
+      {2.9802322387695312e-8, "2.9802322387695312e-8"},
+      {1000000000000000.25, "1000000000000000.2"},
+      {5.0, "5"},
+      {-0.0, "0"},
+      {Double.POSITIVE_INFINITY, "null"},
+      {Double.NEGATIVE_INFINITY, "null"},
+      {Double.NaN, "null"},
+    };
+
+    for (Object[] entry : cases) {
+      String got = Util.numstr((Double) entry[0]);
+      require(entry[1].equals(got), "expected " + entry[1] + " but got " + got);
+    }
+
+    String list = Util.jsonstr(List.of(0.1, 1e-7, 1e21, -1.5e300));
+    require("[0.1,1e-7,1e+21,-1.5e+300]".equals(list), "a list of numbers was written as " + list);
   }
 
   // deepequal is structural, not IEEE: two NaNs are equal, however they

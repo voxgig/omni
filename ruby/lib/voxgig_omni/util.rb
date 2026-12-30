@@ -141,10 +141,29 @@ module VoxgigOmni
         return 'null' if val.nan? || val.infinite?
         return val.to_i.to_s if val == val.to_i && val.abs < 2**53
 
-        return val.to_s
+        return jsnum(val)
       end
 
       val.to_s
+    end
+
+    # Lay a float out as JavaScript's String(val) does: to_s writes 1.0e-07.
+    def jsnum(val)
+      mantissa, exp = val.abs.to_s.split('e')
+      whole, frac = mantissa.split('.')
+      all = whole + frac.to_s
+      digits = all.sub(/\A0+/, '')
+      point = whole.length + exp.to_i - (all.length - digits.length)
+      digits = digits.sub(/0+\z/, '')
+      count = digits.length
+      sign = val.negative? ? '-' : ''
+
+      return sign + digits + '0' * (point - count) if count <= point && point <= 21
+      return sign + digits[0, point] + '.' + digits[point..] if point.positive? && point <= 21
+      return sign + '0.' + '0' * -point + digits if point > -6 && point <= 0
+
+      mantissa = digits[0] + (count > 1 ? '.' + digits[1..] : '')
+      sign + mantissa + (point < 1 ? 'e-' : 'e+') + (point - 1).abs.to_s
     end
 
     def quote(val)

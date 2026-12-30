@@ -293,6 +293,48 @@ object Main:
         case Json.JList(List(Json.Num(got))) if got.equals(want) => ()
         case other => throw IllegalStateException(s"omni: [$text] was read as $other")
 
+  /** A number's text is JavaScript's String(val), which the canonical writes. */
+  def checknumstr(): Unit =
+    val cases = List(
+      0.1 -> "0.1",
+      1.5 -> "1.5",
+      -2.25 -> "-2.25",
+      0.30000000000000004 -> "0.30000000000000004",
+      123456.789 -> "123456.789",
+      12345678.9 -> "12345678.9",
+      0.05 -> "0.05",
+      0.000001 -> "0.000001",
+      1e-7 -> "1e-7",
+      -1.5e-10 -> "-1.5e-10",
+      1e21 -> "1e+21",
+      1e23 -> "1e+23",
+      -1e30 -> "-1e+30",
+      123456789012345680000.0 -> "123456789012345680000",
+      999999999999999900000.0 -> "999999999999999900000",
+      9007199254740992.0 -> "9007199254740992",
+      9007199254740994.0 -> "9007199254740994",
+      java.lang.Double.MIN_VALUE -> "5e-324",
+      2 * java.lang.Double.MIN_VALUE -> "1e-323",
+      1.7976931348623157e308 -> "1.7976931348623157e+308",
+      7.120236347223045e-307 -> "7.120236347223045e-307",
+      // A tie between the nearest texts: the even one.
+      2.9802322387695312e-8 -> "2.9802322387695312e-8",
+      1000000000000000.25 -> "1000000000000000.2",
+      5.0 -> "5",
+      -0.0 -> "0",
+      Double.PositiveInfinity -> "null",
+      Double.NegativeInfinity -> "null",
+      Double.NaN -> "null"
+    )
+
+    for (value, want) <- cases do
+      val got = Util.numstr(value)
+      if want != got then throw IllegalStateException(s"omni: expected $want but got $got")
+
+    val list = Util.jsonstr(Json.JList(List(Json.Num(0.1), Json.Num(1e-7), Json.Num(1e21), Json.Num(-1.5e300))))
+    if "[0.1,1e-7,1e+21,-1.5e+300]" != list then
+      throw IllegalStateException(s"omni: a list of numbers was written as $list")
+
   /** deepequal is structural, not IEEE: NaN equals NaN, at the top level
     * and inside nodes, so a subject that returns NaN can still be pinned
     * by a spec. spec/fib.json is the only suite, it is JSON, and JSON has
@@ -333,6 +375,14 @@ object Main:
     testcase("info") { R.runset(R.set("info"), Some(FIBINFO)) }
     testcase("nulls") { R.runsetflags(R.set("nulls"), Flags.nonull(), Some(FIBINFO)) }
     testcase("error") { R.runset(R.set("error"), Some(FIB)) }
+    // In Turkish the lower case of I is not i: a text expectation must fold
+    // the same letters whatever the locale.
+    testcase("error: a text expectation folds letters the same in every locale") {
+      val before = java.util.Locale.getDefault
+      java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+      try R.runset(R.set("error"), Some(FIB))
+      finally java.util.Locale.setDefault(before)
+    }
     testcase("errcode") { RC.runset(RC.set("errcode"), Some(FIB)) }
     testcase("match") { R.runset(R.set("match"), Some(FIB)) }
     testcase("matchinfo") { R.runset(R.set("matchinfo"), Some(FIBINFO)) }
@@ -350,6 +400,7 @@ object Main:
     testcase("an empty-string match leaf is not a wildcard") { expectfail("emptystr", FIBINFO) }
     testcase("reports entry index and id") { checkmessage() }
     testcase("deepequal matches NaN with NaN, structurally") { checknan() }
+    testcase("numstr: a number's text is JavaScript's") { checknumstr() }
     testcase("parse: a number is spelled as JSON spells it") { checknumbergrammar() }
 
     testcase("rejects an unsupported spec version") {

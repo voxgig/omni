@@ -348,6 +348,62 @@ def testDeepEqualNumbers : Except String Unit := do
   expectequal (some (jbool true)) (some one) false "true, 1"
   expectequal (some one) (some (jnum 2)) false "1, 2"
 
+/-- A number's text is JavaScript's String(val), which the canonical writes.
+The edge values are built from their bits: a literal is read by
+Float.ofScientific, which does not always give the nearest double. -/
+def testNumStr : Except String Unit := do
+  let cases : List (Float × String) := [
+    (0.1, "0.1"),
+    (1.5, "1.5"),
+    (-2.25, "-2.25"),
+    (0.30000000000000004, "0.30000000000000004"),
+    (123456.789, "123456.789"),
+    (12345678.9, "12345678.9"),
+    (0.05, "0.05"),
+    (0.000001, "0.000001"),
+    (1e-7, "1e-7"),
+    (-1.5e-10, "-1.5e-10"),
+    (1e21, "1e+21"),
+    (1e23, "1e+23"),
+    (-1e30, "-1e+30"),
+    (123456789012345680000.0, "123456789012345680000"),
+    (999999999999999900000.0, "999999999999999900000"),
+    (9007199254740992.0, "9007199254740992"),
+    (9007199254740994.0, "9007199254740994"),
+    (Float.ofBits 1, "5e-324"),
+    (Float.ofBits 2, "1e-323"),
+    (Float.ofBits 0x7FEFFFFFFFFFFFFF, "1.7976931348623157e+308"),
+    (Float.ofBits 0x0060000000000000, "7.120236347223045e-307"),
+    -- A tie between the nearest texts: the even one.
+    (Float.ofBits 0x3E60000000000000, "2.9802322387695312e-8"),
+    (1000000000000000.25, "1000000000000000.2"),
+    (5.0, "5"),
+    (-0.0, "0"),
+    (1.0 / 0.0, "null"),
+    (-1.0 / 0.0, "null"),
+    (0.0 / 0.0, "null")]
+  for (val, want) in cases do
+    let got := numstr val
+    unless want == got do
+      throw s!"omni: expected {want} but got {got}"
+  let list := jsonstr (some (Json.arr #[Json.num (JsonNumber.mk 1 1), Json.num (JsonNumber.mk 1 7),
+    Json.num (JsonNumber.fromInt 1000000000000000000000)]))
+  unless "[0.1,1e-7,1e+21]" == list do
+    throw s!"omni: a list of numbers was written as {list}"
+
+/-- `spec` is test/exponent.json as `loadspec` read it: numbers whose exponent
+is further out than a double goes, which read as zero or as past the range. -/
+def testFarExponent (spec : Except String Json) : Except String Unit := do
+  let spec ← spec
+  let want := "[null,null,0,0,0,null,0,0,null,0,null,100000,100,\"1e4294967296\"]"
+  let got := jsonstr (some spec)
+  unless want == got do
+    throw s!"omni: test/exponent.json was read as {got}"
+  for text in ["[6e191089009e+13E.]", "[091e1201]", "[-0070900E691]", "[01E-99999999999]",
+      "[1.e99999999999]"] do
+    if let .ok _ := parse text then
+      throw s!"omni: {text} is not JSON and must be refused"
+
 def hassubstr (text sub : String) : Bool := 1 < (text.splitOn sub).length
 
 /-- `spec` is test/unicode.json as `loadspec` read it. -/
@@ -545,11 +601,21 @@ def main (argv : List String) : IO UInt32 := do
   run "a legacy spec (no OMNI block) stays lenient" testLegacyLenient
   run "deepequal is structural: numbers by value (Lean JSON has no NaN)"
     testDeepEqualNumbers
+  run "numstr: a number's text is JavaScript's" testNumStr
 
   let unicodespec ←
     try Except.ok <$> loadspec "test/unicode.json" catch err => pure (.error (toString err))
   run "parse: an escaped surrogate pair is the literal character" (testUnicodePair unicodespec)
   run "parse: a lone surrogate escape is refused" testUnicodeLone
+
+  -- Read at run time, from a file, so that the time taken is this run's.
+  let start ← IO.monoMsNow
+  let exponentspec ←
+    try Except.ok <$> loadspec "test/exponent.json" catch err => pure (.error (toString err))
+  let took := (← IO.monoMsNow) - start
+  run "parse: an exponent far out is zero, or past the range" (testFarExponent exponentspec)
+  run "parse: an exponent far out is read at once"
+    (if took < 5000 then pure () else throw s!"omni: test/exponent.json took {took} ms to read")
 
   let extpack ← makeRunner (← specfile "ext.json") (fibprovider 0.0) "fib"
 

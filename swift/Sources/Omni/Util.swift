@@ -99,7 +99,37 @@ public func numstr(_ val: Double) -> String {
   if val == val.rounded(.towardZero) && abs(val) < 9_007_199_254_740_992.0 {
     return String(Int64(val))
   }
-  return String(val)
+  return jsnum(val)
+}
+
+// Swift's own text has the fewest digits that read back, laid out as 1e-07
+// and 1e+16: JavaScript's String(val) lays the same digits out its own way.
+private func jsnum(_ val: Double) -> String {
+  let parts = "\(val.magnitude)".split(separator: "e")
+  let mantissa = parts[0].split(separator: ".", omittingEmptySubsequences: false)
+  let whole = String(mantissa[0])
+  let all = whole + (1 < mantissa.count ? String(mantissa[1]) : "")
+  var digits = String(all.drop(while: { "0" == $0 }))
+  let exp = 1 < parts.count ? Int(parts[1]) ?? 0 : 0
+  let point = whole.count + exp - (all.count - digits.count)
+  while digits.hasSuffix("0") {
+    digits.removeLast()
+  }
+  let count = digits.count
+  let sign = val < 0 ? "-" : ""
+
+  if count <= point && point <= 21 {
+    return sign + digits + String(repeating: "0", count: point - count)
+  }
+  if 0 < point && point <= 21 {
+    return sign + String(digits.prefix(point)) + "." + String(digits.dropFirst(point))
+  }
+  if -6 < point && point <= 0 {
+    return sign + "0." + String(repeating: "0", count: -point) + digits
+  }
+
+  let head = String(digits.prefix(1)) + (1 < count ? "." + String(digits.dropFirst(1)) : "")
+  return sign + head + (point < 1 ? "e-" : "e+") + String(Swift.abs(point - 1))
 }
 
 /// Render a string as a JSON string literal.

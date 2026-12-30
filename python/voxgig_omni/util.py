@@ -146,8 +146,29 @@ def numstr(val: Any) -> str:
             return 'null'
         if val.is_integer() and abs(val) < 2**53:
             return str(int(val))
-        return repr(val)
+        return _jsnum(val)
     return str(val)
+
+
+def _jsnum(val: float) -> str:
+    """Lay a float out as JavaScript's String(val) does: repr writes 1e-07."""
+    mantissa, _, exp = repr(abs(val)).partition('e')
+    whole, _, frac = mantissa.partition('.')
+    digits = (whole + frac).lstrip('0')
+    point = len(whole) + int(exp or 0) - (len(whole + frac) - len(digits))
+    digits = digits.rstrip('0')
+    count = len(digits)
+    sign = '-' if val < 0 else ''
+
+    if count <= point <= 21:
+        return sign + digits + '0' * (point - count)
+    if 0 < point <= 21:
+        return sign + digits[:point] + '.' + digits[point:]
+    if -6 < point <= 0:
+        return sign + '0.' + '0' * -point + digits
+
+    mantissa = digits[0] + ('.' + digits[1:] if 1 < count else '')
+    return sign + mantissa + ('e-' if point < 1 else 'e+') + str(abs(point - 1))
 
 
 def _quote(val: str) -> str:

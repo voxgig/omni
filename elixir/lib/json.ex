@@ -145,10 +145,19 @@ defmodule Voxgig.Omni.Json do
       raise "omni: bad JSON number [#{span}]"
     end
 
+    {float(span), rest}
+  end
+
+  # Of the numbers JSON spells, Float.parse refuses those past the double
+  # range: it answers :error for one with an exponent, and raises for one
+  # without.
+  defp float(span) do
     case Float.parse(span) do
-      {value, ""} -> {value, rest}
-      _ -> raise "omni: bad JSON number [#{span}]"
+      {value, ""} -> value
+      _ -> Voxgig.Omni.Util.past(String.starts_with?(span, "-"))
     end
+  rescue
+    ArgumentError -> Voxgig.Omni.Util.past(String.starts_with?(span, "-"))
   end
 
   defp take_number(<<ch, rest::binary>>, out)

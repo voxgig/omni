@@ -119,7 +119,18 @@ defmodule Voxgig.Omni.Util do
       end)
   end
 
+  # Erlang has no infinite float. A number past the double range is held as
+  # this whole number or its negative, which every float is below.
+  @past Integer.pow(2, 1024)
+  # From this magnitude up a whole number rounds to a double that is not finite.
+  @pastrange Integer.pow(2, 1024) - Integer.pow(2, 970)
+
+  @doc "What stands for a number past the double range, by its sign."
+  def past(negative), do: if(negative, do: -@past, else: @past)
+
   @doc "Render a number the same way in every port: 5.0 prints as 5."
+  def numstr(val) when is_integer(val) and (@pastrange <= val or val <= -@pastrange), do: "null"
+
   def numstr(val) do
     asfloat = val / 1
 
@@ -128,7 +139,46 @@ defmodule Voxgig.Omni.Util do
         Integer.to_string(trunc(asfloat))
 
       true ->
-        Float.to_string(asfloat)
+        jsnum(asfloat)
+    end
+  end
+
+  # Float.to_string gives the fewest digits that read back, laid out as 1.0e-7
+  # and 1.0e21: JavaScript's String(val) lays the same digits out its own way.
+  defp jsnum(val) do
+    {mantissa, exp} =
+      case String.split(Float.to_string(abs(val)), "e") do
+        [mantissa, exp] -> {mantissa, String.to_integer(exp)}
+        [mantissa] -> {mantissa, 0}
+      end
+
+    {whole, frac} =
+      case String.split(mantissa, ".") do
+        [whole, frac] -> {whole, frac}
+        [whole] -> {whole, ""}
+      end
+
+    all = whole <> frac
+    digits = String.trim_leading(all, "0")
+    point = byte_size(whole) + exp - (byte_size(all) - byte_size(digits))
+    digits = String.trim_trailing(digits, "0")
+    count = byte_size(digits)
+    sign = if val < 0, do: "-", else: ""
+
+    cond do
+      count <= point and point <= 21 ->
+        sign <> digits <> String.duplicate("0", point - count)
+
+      0 < point and point <= 21 ->
+        sign <> binary_part(digits, 0, point) <> "." <> binary_part(digits, point, count - point)
+
+      -6 < point and point <= 0 ->
+        sign <> "0." <> String.duplicate("0", -point) <> digits
+
+      true ->
+        rest = if 1 < count, do: "." <> binary_part(digits, 1, count - 1), else: ""
+        mark = if point < 1, do: "e-", else: "e+"
+        sign <> binary_part(digits, 0, 1) <> rest <> mark <> Integer.to_string(abs(point - 1))
     end
   end
 

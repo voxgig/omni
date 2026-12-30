@@ -21,7 +21,7 @@ object Fib:
       throw FibError("fib: not a number: " + Util.stringify(value))
     }
 
-    if num != num.toLong.toDouble then
+    if 0 != num % 1 then
       throw FibError("fib: non-integer index: " + Util.stringify(value))
 
     if 0 > num then throw FibError("fib: negative index: " + Util.stringify(value))

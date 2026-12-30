@@ -1,7 +1,9 @@
 package omni
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -104,12 +106,42 @@ func LoadSpec(specref any) (any, error) {
 			return nil, &OmniError{Message: "omni: cannot read spec: " + path}
 		}
 		var alltests any
-		if err := json.Unmarshal(text, &alltests); nil != err {
+		err = json.Unmarshal(text, &alltests)
+		var pastrange *json.UnmarshalTypeError
+		if errors.As(err, &pastrange) {
+			// Unmarshal refuses a number past the double range, which
+			// JSON.parse reads as infinite: take each number as its text.
+			decoder := json.NewDecoder(bytes.NewReader(text))
+			decoder.UseNumber()
+			alltests = nil
+			if err = decoder.Decode(&alltests); nil == err {
+				alltests = widen(alltests)
+			}
+		}
+		if nil != err {
 			return nil, &OmniError{Message: "omni: cannot parse spec: " + path + ": " + err.Error()}
 		}
 		return alltests, nil
 	}
 	return specref, nil
+}
+
+// widen reads each json.Number of a decoded tree as the double it spells.
+func widen(val any) any {
+	switch node := val.(type) {
+	case json.Number:
+		num, _ := ToNum(node)
+		return num
+	case []any:
+		for index, item := range node {
+			node[index] = widen(item)
+		}
+	case map[string]any:
+		for key, item := range node {
+			node[key] = widen(item)
+		}
+	}
+	return val
 }
 
 // resolveversion reads the spec's format version from its optional

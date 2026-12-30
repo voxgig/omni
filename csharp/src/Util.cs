@@ -217,7 +217,44 @@ namespace Voxgig.Omni
             {
                 return ((long)val).ToString(CultureInfo.InvariantCulture);
             }
-            return val.ToString("R", CultureInfo.InvariantCulture);
+            return JsNum(val);
+        }
+
+        // "R" gives the fewest digits that read back, laid out as 1E-07 and
+        // 1E+21: JavaScript's String(val) lays the same digits out its own way.
+        private static string JsNum(double val)
+        {
+            string text = Math.Abs(val).ToString("R", CultureInfo.InvariantCulture);
+            int mark = text.IndexOf('E');
+            string mantissa = 0 > mark ? text : text.Substring(0, mark);
+            int exp = 0 > mark
+                ? 0
+                : int.Parse(text.Substring(mark + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+            int dot = mantissa.IndexOf('.');
+            int wholelen = 0 > dot ? mantissa.Length : dot;
+            string all = mantissa.Replace(".", "");
+            string digits = all.TrimStart('0');
+            int point = wholelen + exp - (all.Length - digits.Length);
+            digits = digits.TrimEnd('0');
+            int count = digits.Length;
+            string sign = val < 0 ? "-" : "";
+
+            if (count <= point && point <= 21)
+            {
+                return sign + digits + new string('0', point - count);
+            }
+            if (0 < point && point <= 21)
+            {
+                return sign + digits.Substring(0, point) + "." + digits.Substring(point);
+            }
+            if (-6 < point && point <= 0)
+            {
+                return sign + "0." + new string('0', -point) + digits;
+            }
+
+            string head = digits.Substring(0, 1) + (1 < count ? "." + digits.Substring(1) : "");
+            return sign + head + (point < 1 ? "e-" : "e+") +
+                Math.Abs(point - 1).ToString(CultureInfo.InvariantCulture);
         }
 
         /// <summary>Render a string as a JSON string literal.</summary>
