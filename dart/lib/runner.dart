@@ -85,13 +85,73 @@ const List<String> _entryfields = [
 /// Entry fields a capability adds, permitted only in a spec that requires it.
 const Map<String, String> _capfields = {'fn': 'fn', 'wait': 'wait'};
 
+final RegExp _longexponent = RegExp(r'[eE][-+]?[0-9]{3}');
+
+/// A JSON number that carries an exponent, with no more of a number after it.
+final RegExp _scinumber = RegExp(
+    r'(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?[eE]([-+]?)0*([0-9]{1,9})(?![-+.\w])');
+
+bool _numberunit(int unit) =>
+    (0x30 <= unit && unit <= 0x39) ||
+    0x2d == unit || 0x2b == unit || 0x2e == unit || 0x65 == unit || 0x45 == unit;
+
+/// The number with its point after its first digit, where its exponent is far
+/// out and its digits are not all zero.
+String? _pointfirst(Match found) {
+  final exponent = int.parse(found[5]!) * ('-' == found[4] ? -1 : 1);
+  final digits = found[2]! + (found[3] ?? '');
+  final lead = digits.indexOf(RegExp(r'[1-9]'));
+  if (exponent.abs() <= 300 || lead < 0) {
+    return null;
+  }
+  final rest = digits.substring(lead + 1);
+  final own = exponent + found[2]!.length - 1 - lead;
+  return '${found[1]}${digits[lead]}${rest.isEmpty ? '' : '.$rest'}e$own';
+}
+
+/// The VM's JSON reader takes a number whose written exponent is far out for
+/// zero or for infinite, whatever its digits. Each such number outside a
+/// string is handed to it as the exponent the number has on its own.
+String _ownexponents(String text) {
+  final out = StringBuffer();
+  var kept = 0;
+  var at = 0;
+  while (at < text.length) {
+    final unit = text.codeUnitAt(at);
+    if (0x22 == unit) {
+      for (at++; at < text.length && 0x22 != text.codeUnitAt(at); at++) {
+        if (0x5c == text.codeUnitAt(at)) {
+          at++;
+        }
+      }
+      at++;
+    } else if (_numberunit(unit)) {
+      final start = at;
+      final found = _scinumber.matchAsPrefix(text, start);
+      final near = null == found ? null : _pointfirst(found);
+      while (at < text.length && _numberunit(text.codeUnitAt(at))) {
+        at++;
+      }
+      if (null != near) {
+        out..write(text.substring(kept, start))..write(near);
+        kept = at;
+      }
+    } else {
+      at++;
+    }
+  }
+  out.write(text.substring(kept));
+  return out.toString();
+}
+
 /// Load a spec: a path to a JSON file.
 dynamic loadspec(String path) {
   final file = File(path);
   if (!file.existsSync()) {
     throw OmniError('omni: cannot read spec: $path');
   }
-  return jsonDecode(file.readAsStringSync());
+  final text = file.readAsStringSync();
+  return jsonDecode(_longexponent.hasMatch(text) ? _ownexponents(text) : text);
 }
 
 /// Read the spec's format version from its optional top-level OMNI block,

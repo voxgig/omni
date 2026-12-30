@@ -486,6 +486,35 @@ void checknumstr() {
   }
 }
 
+/// A number is its digits and its exponent together: one whose exponent is
+/// far out and whose digits bring it back reads as JSON.parse reads it.
+void checkfarexponent() {
+  String zeros(int count) => '0' * count;
+  final dir = Directory.systemTemp.createTempSync('omni');
+  final file = File('${dir.path}/exponent.json');
+  try {
+    file.writeAsStringSync('{"1e500":[1${zeros(800)}e-800,-1${zeros(400)}E-401,'
+        '0.${zeros(400)}25e+402,0.${zeros(600)}1e00000000000000000601,123.456e-401,'
+        '7e401,0e999,5e-324,2.5e-0000310,"x1e999"]}');
+    final got = jsonstr(loadspec(file.path));
+    if ('{"1e500":[1,-0.1,25,1,0,null,0,5e-324,2.5e-310,"x1e999"]}' != got) {
+      throw StateError('omni: numbers with a far exponent were read as $got');
+    }
+
+    for (final text in ['[1.0.5e500]', '[01e500]', '[0e999.5]', '[1e-0.5e500]', '[1e500']) {
+      file.writeAsStringSync(text);
+      try {
+        loadspec(file.path);
+      } on FormatException {
+        continue;
+      }
+      throw StateError('omni: $text is not JSON and must be refused');
+    }
+  } finally {
+    dir.deleteSync(recursive: true);
+  }
+}
+
 void checknan() {
   final n1 = 0.0 / 0.0;
   final n2 = payloadnan();
@@ -555,6 +584,7 @@ void main(List<String> args) {
   testcase('reports entry index and id', checkmessage);
   testcase('deepequal is structural: NaN equals NaN', checknan);
   testcase("numstr: a number's text is JavaScript's", checknumstr);
+  testcase('loadspec: a far exponent is read with its digits', checkfarexponent);
 
   testcase('rejects an unsupported spec version', checkunsupportedversion);
   testcase('rejects an unknown required capability', checkunknowncapability);

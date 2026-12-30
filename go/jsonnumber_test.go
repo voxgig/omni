@@ -140,3 +140,44 @@ func TestLoadSpecPastTheRange(t *testing.T) {
 		t.Errorf("a spec that is not JSON must be refused, got %v", err)
 	}
 }
+
+// A whole part longer than strconv keeps is read at its own size, as
+// JSON.parse reads it.
+func TestLoadSpecLongNumber(t *testing.T) {
+	zeros := func(count int) string { return strings.Repeat("0", count) }
+	nines := strings.Repeat("9", 801)
+	path := filepath.Join(t.TempDir(), "long.json")
+	text := `{"list":[1` + zeros(800) + `e-800,1` + zeros(900) + `e-900,-25` + zeros(899) + `.5e-900,` +
+		nines + `e-801,1` + zeros(800) + `,0.` + zeros(900) + `1e901,7` + zeros(1000) + `E-1001]}`
+	if err := os.WriteFile(path, []byte(text), 0o600); nil != err {
+		t.Fatal(err)
+	}
+
+	spec, err := omni.LoadSpec(path)
+	if nil != err {
+		t.Fatalf("LoadSpec: %v", err)
+	}
+
+	want := []float64{1, 1, -2.5, 1, math.Inf(1), 1, 0.7}
+	for index, item := range spec.(map[string]any)["list"].([]any) {
+		if num, is := item.(float64); !is || num != want[index] {
+			t.Errorf("list[%d] is %#v, want %v", index, item, want[index])
+		}
+	}
+
+	if num, is := omni.ToNum(json.Number("1" + zeros(900) + "E-900")); !is || 1 != num {
+		t.Errorf("ToNum read a json.Number of 901 digits as %v", num)
+	}
+	for _, text := range []string{nines + "e", nines + "x", nines + ".5e1.5"} {
+		if num, is := omni.ToNum(json.Number(text)); is {
+			t.Errorf("ToNum read %s...%s, which is no number, as %v", text[:3], text[798:], num)
+		}
+	}
+
+	if err := os.WriteFile(path, []byte(`{"list":[`+nines+`,]}`), 0o600); nil != err {
+		t.Fatal(err)
+	}
+	if _, err := omni.LoadSpec(path); nil == err || !strings.Contains(err.Error(), "omni: cannot parse spec: ") {
+		t.Errorf("a spec that is not JSON must be refused, got %v", err)
+	}
+}
