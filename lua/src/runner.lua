@@ -641,7 +641,7 @@ local function resolvewaits(label, flags, origset)
   for id in pairs(waits) do
     keys[#keys + 1] = id
   end
-  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  table.sort(keys, function(a, b) return u.bytesbefore(tostring(a), tostring(b)) end)
 
   for _, id in ipairs(keys) do
     if nil == ids[id] then

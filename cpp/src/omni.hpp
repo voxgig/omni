@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
@@ -393,7 +394,11 @@ inline bool matchval(const Json& check, const Json& base) {
 
     if (2 < text.size() && '/' == text.front() && '/' == text.back()) {
       try {
-        std::regex pattern(text.substr(1, text.size() - 2), std::regex::ECMAScript);
+        // A std::regex is made with the global locale, whose classes and
+        // ranges then decide what it matches.
+        std::regex pattern;
+        pattern.imbue(std::locale::classic());
+        pattern.assign(text.substr(1, text.size() - 2), std::regex::ECMAScript);
         return std::regex_search(basestr, pattern);
       } catch (const std::regex_error&) {
         return false;

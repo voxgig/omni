@@ -269,6 +269,16 @@ function M.quote(val)
   return table.concat(out)
 end
 
+--- Order two strings by their bytes. `<` follows the locale's collation.
+function M.bytesbefore(a, b)
+  for index = 1, math.min(#a, #b) do
+    if a:byte(index) ~= b:byte(index) then
+      return a:byte(index) < b:byte(index)
+    end
+  end
+  return #a < #b
+end
+
 local function jsonlist(val, seen)
   local parts = {}
   for index, entry in ipairs(val) do
@@ -282,7 +292,7 @@ local function jsonmap(val, seen)
   for key in pairs(val) do
     keys[#keys + 1] = key
   end
-  table.sort(keys)
+  table.sort(keys, M.bytesbefore)
 
   local parts = {}
   for index, key in ipairs(keys) do
