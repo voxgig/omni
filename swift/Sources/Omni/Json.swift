@@ -445,17 +445,24 @@ public indirect enum Json {
       return Double(text)
     }
     let mark = span.firstIndex { "e" == $0 || "E" == $0 } ?? span.endIndex
-    guard var exponent = mark == span.endIndex ? 0 : Int(String(String.UnicodeScalarView(span[(mark + 1)...])))
+    guard let written = mark == span.endIndex ? 0 : Int(String(String.UnicodeScalarView(span[(mark + 1)...])))
     else {
       return Double(text)
     }
+    var shift = 0
     if let point = span[..<mark].firstIndex(of: ".") {
-      exponent -= mark - point - 1
+      shift = mark - point - 1
     }
     var digits = span[..<mark].filter(isdigit)
     while 1 < digits.count, "0" == digits.last {
       digits.removeLast()
-      exponent += 1
+      shift -= 1
+    }
+    // An exponent that the shift carries past Int is so far out that no
+    // digit decides the number, and Double(String) reads it as written.
+    let (exponent, past) = written.subtractingReportingOverflow(shift)
+    guard !past else {
+      return Double(text)
     }
     return Double(("-" == span.first ? "-" : "") + String(String.UnicodeScalarView(digits)) + "e\(exponent)")
   }

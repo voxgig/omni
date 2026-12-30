@@ -542,6 +542,25 @@ func checknearest() throws {
   }
 }
 
+func checkexponentedge() throws {
+  let ones = String(repeating: "1", count: 770)
+  let zeros = String(repeating: "0", count: 900)
+  let text =
+    "[0.\(ones)e-9223372036854775808,-0.\(ones)e-9223372036854775807,1\(zeros)e9223372036854775807,"
+    + "-1\(zeros)E+9223372036854775806,1\(zeros).00000e-9223372036854775806,0.\(zeros)e9223372036854775807,"
+    + "1\(zeros)e-900]"
+  let parsed = try Json.parse(text)
+  let got = jsonstr(parsed)
+  guard "[0,0,null,null,0,0,1]" == got else {
+    throw OmniError("omni: numbers whose exponent is at the edge of Int were read as \(got)")
+  }
+  guard case .list(let items) = parsed, case .num(let far) = items[2], case .num(let low) = items[3],
+    Double.infinity == far, -Double.infinity == low
+  else {
+    throw OmniError("omni: numbers past the range were not read as infinite, each with its sign")
+  }
+}
+
 // A pattern, a text it matches and a text it does not. The texts are
 // Strings, spelled with Swift's escapes: a character past ASCII is the
 // scalar it is here, as it is however a spec file spells it.
@@ -757,6 +776,7 @@ testcase("parse: a lone surrogate escape is refused") { try checkunicodelone() }
 testcase("parse: a text is read by scalar, not by grapheme") { try checkscalars() }
 testcase("parse: a number and a string follow JSON's grammar") { try checkgrammar() }
 testcase("parse: a number of many digits is the nearest double") { try checknearest() }
+testcase("parse: an exponent at the edge of Int is read beside many digits") { try checkexponentedge() }
 testcase("match: a pattern's \\d, \\w and \\b are ASCII's") { try checkpatternclasses() }
 
 extsuite()
