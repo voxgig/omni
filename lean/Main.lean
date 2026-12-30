@@ -404,6 +404,22 @@ def testFarExponent (spec : Except String Json) : Except String Unit := do
     if let .ok _ := parse text then
       throw s!"omni: {text} is not JSON and must be refused"
 
+/-- `spec` is test/nearest.json as `loadspec` read it: decimals that fall
+between two doubles, each read as the nearer, and a tie as the even one. -/
+def testNearestDouble (spec : Except String Json) : Except String Unit := do
+  let spec ← spec
+  let want := "[2.225073858507201e-308,7667430860752687,-6.7235233325996," ++
+    "2.4373430317376497e-113,9007199254740992,9007199254740996,0,5e-324," ++
+    "1.7976931348623157e+308,null,0.01,0,12345678901234567000]"
+  let got := jsonstr (some spec)
+  unless want == got do
+    throw s!"omni: test/nearest.json was read as {got}"
+  let near ← parse "2.2250738585072011e-308"
+  expectequal (some near) (some (← parse "2.225073858507201e-308")) true
+    "2.2250738585072011e-308, 2.225073858507201e-308"
+  unless asnum (some near) == some (Float.ofBits 0x000FFFFFFFFFFFFF) do
+    throw "omni: 2.2250738585072011e-308 is the largest double below the normal range"
+
 def hassubstr (text sub : String) : Bool := 1 < (text.splitOn sub).length
 
 /-- `spec` is test/unicode.json as `loadspec` read it. -/
@@ -616,6 +632,10 @@ def main (argv : List String) : IO UInt32 := do
   run "parse: an exponent far out is zero, or past the range" (testFarExponent exponentspec)
   run "parse: an exponent far out is read at once"
     (if took < 5000 then pure () else throw s!"omni: test/exponent.json took {took} ms to read")
+
+  let nearestspec ←
+    try Except.ok <$> loadspec "test/nearest.json" catch err => pure (.error (toString err))
+  run "parse: a decimal is read as the double nearest to it" (testNearestDouble nearestspec)
 
   let extpack ← makeRunner (← specfile "ext.json") (fibprovider 0.0) "fib"
 

@@ -66,9 +66,28 @@ def isstr (val : Val) : Bool :=
   | some (.str _) => true
   | _ => false
 
+/-- The double nearest a JSON number, a tie going to the even one, worked out
+in whole numbers. `JsonNumber.toFloat` cuts the quotient short and rounds what
+is left, which puts some decimals on the double beside the nearest. -/
+private def tofloat (num : JsonNumber) : Float :=
+  let mag := num.mantissa.natAbs
+  if mag == 0 then 0.0 else
+    let den := 10 ^ num.exponent
+    let scaled (exp : Int) : Nat × Nat := (mag <<< (-exp).toNat, den <<< exp.toNat)
+    -- The quotient has 53 bits, or fewer where the double is below the normal range.
+    let rough : Int := (mag.log2 : Int) - (den.log2 : Int) - 52
+    let (top, bot) := scaled rough
+    let exp := max (if top / bot < 2 ^ 52 then rough - 1 else rough) (-1074)
+    let (top, bot) := scaled exp
+    let quot := top / bot
+    let rest := top % bot
+    let up := bot < 2 * rest || (bot == 2 * rest && quot % 2 == 1)
+    let val := (Float.ofNat (if up then quot + 1 else quot)).scaleB exp
+    if num.mantissa < 0 then -val else val
+
 def asnum (val : Val) : Option Float :=
   match val with
-  | some (.num n) => some n.toFloat
+  | some (.num n) => some (tofloat n)
   | _ => none
 
 def asstr (val : Val) : Option String :=
@@ -198,7 +217,7 @@ partial def jsonstr (val : Val) : String :=
   | none => "undefined"
   | some .null => "null"
   | some (.bool flag) => if flag then "true" else "false"
-  | some (.num n) => numstr n.toFloat
+  | some (.num n) => numstr (tofloat n)
   | some (.str text) => quote text
   | some (.arr entries) =>
     "[" ++ String.intercalate "," (entries.toList.map (fun e => jsonstr (some e))) ++ "]"
@@ -227,7 +246,7 @@ partial def deepequal (a b : Val) : Bool :=
     match x, y with
     | .null, .null => true
     | .bool p, .bool q => p == q
-    | .num p, .num q => p.toFloat == q.toFloat
+    | .num p, .num q => tofloat p == tofloat q
     | .str p, .str q => p == q
     | .arr p, .arr q =>
       p.size == q.size &&

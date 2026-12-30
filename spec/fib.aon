@@ -104,6 +104,11 @@ primary: fib: {
     { in: -123456789012345680000, err: '/negative index: -123456789012345680000$/' }
     { in: -1e21, err: '/negative index: -1e\\+21$/' }
     { in: -1.5e300, err: '/negative index: -1\\.5e\\+300$/' }
+    # A decimal is read as the double nearest to it.
+    { in: 2.356304975141082e-23, err: '/non-integer index: 2\\.356304975141082e-23$/' }
+    { in: -1.760790362818421e+298, err: '/negative index: -1\\.760790362818421e\\+298$/' }
+    { in: -1.576158326823572e+23, err: '/negative index: -1\\.576158326823572e\\+23$/' }
+    { in: 1.25286484380307e-308, err: '/non-integer index: 1\\.25286484380307e-308$/' }
     { in: 'x', err: 'not a number' }
     { in: true, err: 'not a number' }
     { in: [1], err: 'not a number' }
