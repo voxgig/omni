@@ -495,10 +495,17 @@ void checkfarexponent() {
   try {
     file.writeAsStringSync('{"1e500":[1${zeros(800)}e-800,-1${zeros(400)}E-401,'
         '0.${zeros(400)}25e+402,0.${zeros(600)}1e00000000000000000601,123.456e-401,'
-        '7e401,0e999,5e-324,2.5e-0000310,"x1e999"]}');
-    final got = jsonstr(loadspec(file.path));
-    if ('{"1e500":[1,-0.1,25,1,0,null,0,5e-324,2.5e-310,"x1e999"]}' != got) {
+        '7e401,-7e401,0e999,5e-324,2.5e-0000310,"x1e999"]}');
+    final spec = loadspec(file.path);
+    final got = jsonstr(spec);
+    if ('{"1e500":[1,-0.1,25,1,0,null,null,0,5e-324,2.5e-310,"x1e999"]}' != got) {
       throw StateError('omni: numbers with a far exponent were read as $got');
+    }
+    // Written, a number past the range is null whatever its sign, so the
+    // two are checked as Dart holds them.
+    final list = (spec as Map)['1e500'] as List;
+    if (double.infinity != list[5] || double.negativeInfinity != list[6]) {
+      throw StateError('omni: 7e401 and -7e401 were read as ${list[5]} and ${list[6]}');
     }
 
     for (final text in ['[1.0.5e500]', '[01e500]', '[0e999.5]', '[1e-0.5e500]', '[1e500']) {

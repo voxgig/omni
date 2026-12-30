@@ -148,7 +148,8 @@ func TestLoadSpecLongNumber(t *testing.T) {
 	nines := strings.Repeat("9", 801)
 	path := filepath.Join(t.TempDir(), "long.json")
 	text := `{"list":[1` + zeros(800) + `e-800,1` + zeros(900) + `e-900,-25` + zeros(899) + `.5e-900,` +
-		nines + `e-801,1` + zeros(800) + `,0.` + zeros(900) + `1e901,7` + zeros(1000) + `E-1001]}`
+		nines + `e-801,1` + zeros(800) + `,-1` + zeros(800) + `,0.` + zeros(900) + `1e901,7` + zeros(1000) +
+		`E-1001]}`
 	if err := os.WriteFile(path, []byte(text), 0o600); nil != err {
 		t.Fatal(err)
 	}
@@ -158,8 +159,12 @@ func TestLoadSpecLongNumber(t *testing.T) {
 		t.Fatalf("LoadSpec: %v", err)
 	}
 
-	want := []float64{1, 1, -2.5, 1, math.Inf(1), 1, 0.7}
-	for index, item := range spec.(map[string]any)["list"].([]any) {
+	want := []float64{1, 1, -2.5, 1, math.Inf(1), math.Inf(-1), 1, 0.7}
+	list := spec.(map[string]any)["list"].([]any)
+	if len(want) != len(list) {
+		t.Fatalf("the list holds %d numbers, want %d", len(list), len(want))
+	}
+	for index, item := range list {
 		if num, is := item.(float64); !is || num != want[index] {
 			t.Errorf("list[%d] is %#v, want %v", index, item, want[index])
 		}

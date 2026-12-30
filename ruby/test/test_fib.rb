@@ -406,7 +406,8 @@ class TestNearestDouble < Minitest::Test
              '1145114648135177048970945179462432861328126e-30',
              '4.98409123334238402518710449031331835632802452182482888718653102271367147411902' \
              '95745176808139831337030045688152313232421875E-30',
-             half, "#{half}1", "-#{half}1", "0.#{'0' * 70}1e71", "1#{'0' * 70}.5e-70", '0.1', '-1.5e300']
+             half, "#{half}1", "-#{half}1", "0.#{'0' * 70}1e71", "1#{'0' * 70}.5e-70", '0.1', '-1.5e300',
+             "1#{'0' * 70}.5e999", "-1#{'0' * 70}.5e999"]
     spec = Dir.mktmpdir do |folder|
       path = File.join(folder, 'nearest.json')
       File.write(path, "{\"list\":[#{texts.join(',')}],\"text\":\"#{texts[0]}\"}")
@@ -414,9 +415,13 @@ class TestNearestDouble < Minitest::Test
     end
 
     want = %w[1.625719133000774e+60 -1.2585362545511118e+61 8.334711060671873e-30
-              4.9840912333423844e-30 0 5e-324 -5e-324 1 1 0.1 -1.5e+300]
+              4.9840912333423844e-30 0 5e-324 -5e-324 1 1 0.1 -1.5e+300 null null]
     assert_equal "{\"list\":[#{want.join(',')}],\"text\":\"#{texts[0]}\"}", VoxgigOmni::Util.jsonstr(spec)
     assert(spec['list'].all?(Float))
+    # Written, a number past the range is null whatever its sign, so the
+    # two are checked as Ruby holds them.
+    assert_equal Float::INFINITY, spec['list'][11]
+    assert_equal(-Float::INFINITY, spec['list'][12])
   end
 end
 

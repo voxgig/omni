@@ -419,6 +419,13 @@ def testNearestDouble (spec : Except String Json) : Except String Unit := do
     "2.2250738585072011e-308, 2.225073858507201e-308"
   unless asnum (some near) == some (Float.ofBits 0x000FFFFFFFFFFFFF) do
     throw "omni: 2.2250738585072011e-308 is the largest double below the normal range"
+  -- Written, a number past the range is null whatever its sign, so the two
+  -- are checked as asnum gives them.
+  let far ← parse "1.7976931348623159e+308"
+  let low ← parse "-1.7976931348623159e+308"
+  unless asnum (some far) == some (Float.ofBits 0x7FF0000000000000) &&
+      asnum (some low) == some (Float.ofBits 0xFFF0000000000000) do
+    throw "omni: a number past the top of the range is infinite, with its sign"
 
 def hassubstr (text sub : String) : Bool := 1 < (text.splitOn sub).length
 

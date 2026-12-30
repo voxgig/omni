@@ -380,14 +380,26 @@ internal static partial class Program
         string half = "0." + BigInteger.Pow(5, 1075).ToString(CultureInfo.InvariantCulture).PadLeft(1075, '0');
         string text = "[90071992547409930000e-4,9007199254740993.0000,9007199254740993" + zeros + "e-800,"
             + "-9007199254740995" + zeros + "E-800," + half + "," + half + "1,-" + half + ",0." + zeros + zeros
-            + "25e1601,1e99999999999999999999,-0.0e99999999999999999999,0.1,-1.5e300,9007199254740993]";
+            + "25e1601,1e99999999999999999999,-1e99999999999999999999,-0.0e99999999999999999999,0.1,-1.5e300,"
+            + "9007199254740993]";
 
-        string got = Util.JsonStr(Util.Parse(text));
+        object parsed = Util.Parse(text);
+        string got = Util.JsonStr(parsed);
         string want = "[9007199254740992,9007199254740992,9007199254740992,-9007199254740996,0,5e-324,0,2.5,"
-            + "null,0,0.1,-1.5e+300,9007199254740992]";
+            + "null,null,0,0.1,-1.5e+300,9007199254740992]";
         if (want != got)
         {
             throw new InvalidOperationException("omni: numbers of many digits were read as " + got);
+        }
+
+        // Written, a number past the range is null whatever its sign, so the
+        // two are checked as C# holds them.
+        var list = (IList<object>)parsed;
+        if (!(list[8] is double far) || !double.IsPositiveInfinity(far)
+            || !(list[9] is double low) || !double.IsNegativeInfinity(low))
+        {
+            throw new InvalidOperationException(
+                "omni: numbers past the range were read as " + list[8] + " and " + list[9]);
         }
     }
 

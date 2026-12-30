@@ -522,13 +522,23 @@ func checknearest() throws {
   let tie = "9007199254740993"
   let text =
     "[\(tie)\(zeros)e-800,-\(tie)\(zeros)E-800,\(tie).\(zeros),\(tie).\(zeros)1,0.\(zeros)\(tie)\(zeros)e816,"
-    + "1\(zeros)\(zeros)e-1600,\(tie)\(zeros)e99999999999999999999,0.\(zeros)e5,\(tie)]"
-  let got = jsonstr(try Json.parse(text))
+    + "1\(zeros)\(zeros)e-1600,\(tie)\(zeros)e99999999999999999999,-\(tie)\(zeros)e99999999999999999999,"
+    + "0.\(zeros)e5,\(tie)]"
+  let parsed = try Json.parse(text)
+  let got = jsonstr(parsed)
   let want =
-    "[9007199254740992,-9007199254740992,9007199254740992,9007199254740994,9007199254740992,1,null,0,"
+    "[9007199254740992,-9007199254740992,9007199254740992,9007199254740994,9007199254740992,1,null,null,0,"
     + "9007199254740992]"
   guard want == got else {
     throw OmniError("omni: numbers of many digits were read as \(got)")
+  }
+
+  // Written, a number past the range is null whatever its sign, so the two
+  // are checked as Swift holds them.
+  guard case .list(let items) = parsed, case .num(let far) = items[6], case .num(let low) = items[7],
+    Double.infinity == far, -Double.infinity == low
+  else {
+    throw OmniError("omni: numbers past the range were not read as infinite, each with its sign")
   }
 }
 
