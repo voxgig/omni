@@ -31,6 +31,7 @@ A subject is `Object call(Object... args) throws Exception`.
 | `src/com/voxgig/omni/Runner.java` | the runner |
 | `src/com/voxgig/omni/Util.java` | clone, deep equality, path lookup, walk, stringify |
 | `src/com/voxgig/omni/Json.java` | the JSON parser |
+| `src/com/voxgig/omni/Subset.java` | the pattern subset: the gate behind `checkpattern`, and the translator for `java.util.regex` |
 | `test/Fib.java` | the system under test |
 | `test/FibTest.java` | the shared conformance suite |
 
@@ -42,3 +43,11 @@ A subject is `Object call(Object... args) throws Exception`.
   results all work; `Util.numstr` prints `5.0` as `5` so that messages
   match the other ports.
 - Absence is `Json.ABSENT`; `getpath` returns it for a missing step.
+- A `/pattern/` want is matched by `java.util.regex` with no flag, after
+  `Runner.checkpattern` has taken its source. `Subset.java` writes the
+  source again for that engine, and hands it the text with each half of a
+  character past the BMP as a character of its own, so that a pattern and
+  a text are read by UTF-16 unit, as in the canonical. A source outside
+  the subset is refused with one sentence: `Runner.matchval` throws it in
+  an `OmniError`, and the runner fails the entry with it. The subset is in
+  `DOCS.md`, section 2.8.
