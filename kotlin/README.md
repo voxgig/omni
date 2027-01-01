@@ -30,6 +30,7 @@ A subject is `(List<Json>) -> Json`.
 | `src/Runner.kt` | the runner |
 | `src/Util.kt` | clone, deep equality, path lookup, walk, stringify |
 | `src/Json.kt` | the JSON value model and parser |
+| `src/Subset.kt` | the pattern subset: the gate behind `checkpattern`, and the translator for `java.util.regex` |
 | `test/Fib.kt` | the system under test |
 | `test/Main.kt` | the shared conformance suite |
 
@@ -37,6 +38,13 @@ A subject is `(List<Json>) -> Json`.
 
 - No kotlinx.serialization, no Gson: `Json.kt` is a sealed class plus a
   small parser, which keeps booleans and numbers distinct by construction.
-- `java.util.regex` provides `/pattern/` matching.
+- A `/pattern/` want is matched by `java.util.regex` with no flag, after
+  `checkpattern` has taken its source. `Subset.kt` writes the source again
+  for that engine, and hands it the text with each half of a character
+  past the BMP as a character of its own, so that a pattern and a text are
+  read by UTF-16 unit, as in the canonical. A source outside the subset is
+  refused with one sentence: `matchval` throws it in an `OmniError`, and
+  the runner fails the entry with it. The subset is in `DOCS.md`, section
+  2.8.
 - `Json.Absent` is a variant of the value model, so "absent" and "null" are
   distinct.
