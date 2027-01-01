@@ -282,6 +282,15 @@ final class Util
         return $out . '"';
     }
 
+    /**
+     * A key whose bytes sort as its UTF-16 units do, as the canonical sorts:
+     * a character past the BMP comes before one from U+E000 up.
+     */
+    private static function rank(string $key): string
+    {
+        return strtr($key, "\xee\xef\xf0\xf1\xf2\xf3\xf4", "\xf3\xf4\xee\xef\xf0\xf1\xf2");
+    }
+
     /** Compact JSON text with map keys sorted, identical in every port. */
     public static function jsonstr($val): string
     {
@@ -315,7 +324,7 @@ final class Util
 
         if (is_array($val)) {
             $keys = array_map('strval', array_keys($val));
-            sort($keys);
+            usort($keys, fn(string $a, string $b): int => strcmp(self::rank($a), self::rank($b)));
             $parts = [];
             foreach ($keys as $key) {
                 $parts[] = self::quote($key) . ':' . self::jsonstr($val[$key]);

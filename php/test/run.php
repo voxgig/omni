@@ -73,9 +73,15 @@ function fibctx(array $ctx): array
     ];
 }
 
+/** What a body throws when it cannot run here: the test is counted apart. */
+final class NotRun extends \Exception
+{
+}
+
 $only = $argv[1] ?? null;
 $pass = 0;
 $fail = 0;
+$notrun = 0;
 
 // tools/comma_locale.sh runs the suite a second time, in the locale it sets.
 $decimalpoint = getenv('OMNI_DECIMAL_POINT');
@@ -86,7 +92,7 @@ if (false !== $decimalpoint) {
 /** Run one named test case, reporting pass or fail. */
 function testcase(string $name, callable $body): void
 {
-    global $only, $pass, $fail;
+    global $only, $pass, $fail, $notrun;
 
     if (null !== $only && $name !== $only) {
         return;
@@ -96,6 +102,9 @@ function testcase(string $name, callable $body): void
         $body();
         $pass++;
         echo "ok   - $name\n";
+    } catch (NotRun $err) {
+        $notrun++;
+        echo "skip - $name: not run: " . $err->getMessage() . "\n";
     } catch (\Throwable $err) {
         $fail++;
         echo "FAIL - $name\n" . $err->getMessage() . "\n";
@@ -372,41 +381,59 @@ if (false !== $decimalpoint) {
     });
 }
 
-// PCRE takes its classes from the locale once the program has adopted one.
-// tools/comma_locale.sh names one of one byte a character.
-$bytelocale = getenv('OMNI_BYTE_LOCALE');
-if (false !== $bytelocale && '' !== $bytelocale) {
-    testcase("locale: a pattern's classes are the same in every locale", function () use ($bytelocale) {
-        $was = setlocale(LC_ALL, '0');
-        if (false === setlocale(LC_ALL, $bytelocale)) {
-            throw new OmniError("omni: no locale $bytelocale");
-        }
-        $failed = '';
+// tools/comma_locale.sh names a locale of one byte a character, in which PCRE
+// calls the byte E9 a letter once the program has adopted it. A pattern asks no
+// locale what a letter is, and the text fold lowers A to Z alone.
+testcase("locale: a pattern's classes are the same in every locale", function () {
+    $bytelocale = getenv('OMNI_BYTE_LOCALE');
+    if (false === $bytelocale || '' === $bytelocale) {
+        throw new NotRun('OMNI_BYTE_LOCALE names no such locale');
+    }
+    $was = setlocale(LC_ALL, '0');
+    if (false === setlocale(LC_ALL, $bytelocale)) {
+        throw new OmniError("omni: no locale $bytelocale");
+    }
+    $failed = '';
+    try {
         foreach ([
             ['/^\\w$/', "\xe9", false],
             ['/^\\W$/', "\xe9", true],
             ['/^[\\w]$/', "\xdd", false],
             ['/a\\b/', "a\xe9", true],
-            ['/^[[:alpha:]]$/', "\xe9", false],
             ['/^[a-z]+: -3$/', 'negative index: -3', false],
             ['/^[a-z ]+: -3$/', 'negative index: -3', true],
+            ['INDEX', 'negative index: -3', true],
         ] as [$pattern, $text, $want]) {
             if ($want !== Runner::matchval($pattern, $text)) {
                 $failed .= " $pattern";
             }
         }
+
+        // A POSIX class is no part of the subset, and is refused by name.
+        $posix = '/^[[:alpha:]]$/';
+        $said = 'nothing';
+        try {
+            Runner::matchval($posix, "\xe9");
+        } catch (OmniError $err) {
+            $said = $err->getMessage();
+        }
+        if ('omni: pattern outside the subset: a [ in a class (write \\[) at 2: ' . $posix !== $said) {
+            $failed .= " $posix";
+        }
         $kept = setlocale(LC_CTYPE, '0');
-        if (false === setlocale(LC_ALL, $was)) {
-            throw new OmniError("omni: the run's locale was not put back: $was");
-        }
-        if ('' !== $failed) {
-            throw new OmniError("omni: in $bytelocale a pattern answered otherwise:$failed");
-        }
-        if ($bytelocale !== $kept) {
-            throw new OmniError("omni: a match left the program in $kept");
-        }
-    });
-}
+    } finally {
+        $back = setlocale(LC_ALL, $was);
+    }
+    if (false === $back) {
+        throw new OmniError("omni: the run's locale was not put back: $was");
+    }
+    if ('' !== $failed) {
+        throw new OmniError("omni: in $bytelocale a pattern answered otherwise:$failed");
+    }
+    if ($bytelocale !== $kept) {
+        throw new OmniError("omni: a match left the program in $kept");
+    }
+});
 
 testcase("numstr: a number's text is JavaScript's, in any locale", function () {
     $cases = [
@@ -450,5 +477,5 @@ testcase("numstr: a number's text is JavaScript's, in any locale", function () {
     }
 });
 
-echo "\n$pass passed, $fail failed\n";
+echo "\n$pass passed, $fail failed", 0 < $notrun ? ", $notrun not run" : '', "\n";
 exit(0 === $fail ? 0 : 1);
