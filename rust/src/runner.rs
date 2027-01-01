@@ -805,7 +805,7 @@ fn handleerror(
     if !entryerr.isnone() {
         let istrue = matches!(entryerr, Json::Bool(true));
 
-        if istrue || matchval(&entryerr, &Json::str(message)) {
+        if istrue || found(flags, index, entry, &entryerr, &Json::str(message))? {
             let check = entry.get("match");
             if !check.isnone() {
                 let base = Json::map(vec![
@@ -952,7 +952,7 @@ fn matchwalk(
                 ));
             }
 
-            if matchval(leaf, &baseval) {
+            if found(flags, index, entry, leaf, &baseval)? {
                 return Ok(());
             }
 
@@ -968,38 +968,65 @@ fn matchwalk(
     }
 }
 
-/// Match one leaf: /regex/ or case-insensitive substring for strings.
+/// Match one leaf: /regex/ or case-insensitive substring for strings. A
+/// pattern outside the subset is not found: `checkpattern` says why.
 pub fn matchval(check: &Json, base: &Json) -> bool {
+    matchleaf(check, base).unwrap_or(false)
+}
+
+/// The runner's own use of a want: a pattern the gate refuses fails the entry.
+fn found(
+    flags: &Flags,
+    index: usize,
+    entry: &Json,
+    check: &Json,
+    base: &Json,
+) -> Result<bool, OmniError> {
+    matchleaf(check, base).map_err(|sentence| fail(flags, index, entry, &sentence, None, None))
+}
+
+/// The source of a want that is a pattern: what stands between a first
+/// slash and a last, when that is at least one unit and holds no line end.
+fn sourceof(want: &str) -> Option<&str> {
+    let source = want.strip_prefix('/')?.strip_suffix('/')?;
+    let lineend = |ch: char| matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}');
+
+    if source.is_empty() || source.contains(lineend) {
+        return None;
+    }
+
+    Some(source)
+}
+
+/// Whether the want is found in the value, or the gate's sentence for a
+/// pattern outside the subset.
+fn matchleaf(check: &Json, base: &Json) -> Result<bool, String> {
     if deepequal(check, base) {
-        return true;
+        return Ok(true);
     }
 
     let want = check.clone();
 
     if want.isnone() {
-        return base.isnone() || Some(NULLMARK) == base.asstr();
+        return Ok(base.isnone() || Some(NULLMARK) == base.asstr());
     }
 
     if let Some(text) = want.asstr() {
         // An empty want would substring-match anything: reject it.
         if text.is_empty() {
-            return false;
+            return Ok(false);
         }
 
         let basestr = stringify(base);
 
-        if 2 < text.len() && text.starts_with('/') && text.ends_with('/') {
-            let pattern = &text[1..text.len() - 1];
-            return match Regex::new(pattern) {
-                Ok(regex) => regex.is_match(&basestr),
-                Err(_) => false,
-            };
+        if let Some(source) = sourceof(text) {
+            return Regex::new(source).map(|regex| regex.is_match(&basestr));
         }
 
-        return basestr.to_lowercase().contains(&text.to_lowercase());
+        return Ok(basestr.to_lowercase().contains(&text.to_lowercase()));
     }
 
-    deepequal(&want, base)
+    Ok(deepequal(&want, base))
 }
 
 /// Convert NULLMARK sentinels back into real nulls.
