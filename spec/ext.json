@@ -449,6 +449,14 @@
           },
           {
             "args": [
+              "/^[\\x41-\\x5A\\u00C0-\\u00DE]+$/",
+              "AZÀÞ"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
               "/^[à-ÿ]+$/",
               "éü"
             ],
@@ -903,6 +911,22 @@
             "args": [
               "/^\\u2028\\uffff$/",
               "\u2028￿"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^\\x4A\\x5A\\x7E$/",
+              "JZ~"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^\\u00E9\\u4E2D\\uFFFF$/",
+              "é中￿"
             ],
             "fn": "matchval",
             "out": true
@@ -1644,6 +1668,11 @@
           },
           {
             "fn": "checkpattern",
+            "in": "[a-",
+            "out": "pattern outside the subset: a class that does not end at 0: /[a-/"
+          },
+          {
+            "fn": "checkpattern",
             "in": "[]",
             "out": "pattern outside the subset: a class with no member, or with ] as its first at 0: /[]/"
           },
@@ -1794,8 +1823,18 @@
           },
           {
             "fn": "checkpattern",
+            "in": "\\x4G",
+            "out": "pattern outside the subset: \\x without two hex digits at 0: /\\x4G/"
+          },
+          {
+            "fn": "checkpattern",
             "in": "\\u004",
             "out": "pattern outside the subset: \\u without four hex digits at 0: /\\u004/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\u00EG",
+            "out": "pattern outside the subset: \\u without four hex digits at 0: /\\u00EG/"
           },
           {
             "fn": "checkpattern",
@@ -1806,6 +1845,11 @@
             "fn": "checkpattern",
             "in": "\\ud83d",
             "out": "pattern outside the subset: half of a character past the BMP at 0: /\\ud83d/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\uD83D",
+            "out": "pattern outside the subset: half of a character past the BMP at 0: /\\uD83D/"
           },
           {
             "fn": "checkpattern",
@@ -1884,6 +1928,16 @@
           },
           {
             "fn": "checkpattern",
+            "in": "(a{100}){11}b+?",
+            "out": "pattern outside the subset: a lazy quantifier (the greedy one matches the same texts) at 14: /(a{100}){11}b+?/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "a\nb+?",
+            "out": "pattern outside the subset: a lazy quantifier (the greedy one matches the same texts) at 4: /a\nb+?/"
+          },
+          {
+            "fn": "checkpattern",
             "in": "a{3,2}",
             "out": "pattern outside the subset: a count out of order at 1: /a{3,2}/"
           },
@@ -1959,6 +2013,16 @@
           {
             "fn": "checkpattern",
             "in": "\\x00",
+            "out": ""
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\xAF\\u00E9",
+            "out": ""
+          },
+          {
+            "fn": "checkpattern",
+            "in": "a\nb",
             "out": ""
           },
           {
