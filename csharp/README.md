@@ -29,16 +29,29 @@ A subject is `delegate object Subject(params object[] args)`.
 |---|---|
 | `src/Runner.cs` | the runner |
 | `src/Util.cs` | clone, deep equality, path lookup, walk, stringify, JSON parsing |
+| `src/Pattern.cs` | the gate of the pattern subset, and the pattern `Regex` is given |
 | `src/Fib.cs` | the system under test |
 | `test/Program.cs` | the shared conformance suite |
+| `test/Ext.cs` | the extended corpus, with every group of its `pattern` section |
+| `test/Pattern.cs` | what the corpus cannot hold about a pattern |
 
 ## Notes
 
 - BCL only: `System.Text.Json` for parsing,
   `System.Text.RegularExpressions` for `/pattern/` matching.
-- .NET's `\d`, `\w` and `\b` take every digit and letter Unicode has, where
-  the canonical port takes ASCII's alone, so the runner spells those three
-  out before `Regex` compiles a pattern: `\w` does not match `é`.
+- A `/pattern/` want is matched by `Regex`, after `Runner.CheckPattern` has
+  taken its source. `Regex` reads a pattern its own way, and its `\d`, `\w`
+  and `\b` take every digit and letter Unicode has, so it is never given
+  the author's source. The port writes a pattern from what the gate read,
+  each character by number and each class as its ranges: `\w` does not
+  match `é`.
+- A source outside the subset is refused with one sentence.
+  `Runner.CheckPattern` returns it, and `null` for a source inside,
+  `Runner.MatchVal` throws it in an `OmniError`, and the runner fails the
+  entry with it. The subset is in `DOCS.md`, section 2.8.
+- A C# string is UTF-16, as a JavaScript string is, so a pattern and a
+  text are read by the same units. Half of a character past the BMP is a
+  unit like any other in a text, and is refused in a source.
 - Numbers are compared by `double` value, so `int`, `long` and `double`
   results all work.
 - Absence is the `Absent` singleton; `GetPath` returns it for a missing
