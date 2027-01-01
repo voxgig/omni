@@ -2472,6 +2472,22 @@
             ],
             "fn": "matchval",
             "out": true
+          },
+          {
+            "args": [
+              "/😀/",
+              "😁"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "/😀/",
+              "🨀"
+            ],
+            "fn": "matchval",
+            "out": false
           }
         ]
       }

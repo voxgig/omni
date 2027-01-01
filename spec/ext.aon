@@ -232,6 +232,8 @@ primary: pattern: {
     { fn: 'matchval', args: ['/^e.$/', 'e\u0301'], out: true }
     { fn: 'matchval', args: ['/^.$/', 'e\u0301'], out: false }
     { fn: 'matchval', args: ['/^.$/', 'é'], out: true }
+    { fn: 'matchval', args: ['/😀/', '😁'], out: false }
+    { fn: 'matchval', args: ['/😀/', '🨀'], out: false }
   ]
 
 
