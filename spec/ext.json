@@ -1679,6 +1679,16 @@
           },
           {
             "fn": "checkpattern",
+            "in": "[--a]",
+            "out": "pattern outside the subset: a hyphen in a class that is neither first, last nor between two characters at 2: /[--a]/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "[^--a]",
+            "out": "pattern outside the subset: a hyphen in a class that is neither first, last nor between two characters at 3: /[^--a]/"
+          },
+          {
+            "fn": "checkpattern",
             "in": "[\\d-z]",
             "out": "pattern outside the subset: a range from a class escape at 1: /[\\d-z]/"
           },
@@ -1929,6 +1939,11 @@
           {
             "fn": "checkpattern",
             "in": "[a-]",
+            "out": ""
+          },
+          {
+            "fn": "checkpattern",
+            "in": "[--]",
             "out": ""
           },
           {

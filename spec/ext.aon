@@ -294,6 +294,8 @@ primary: pattern: {
     { fn: 'checkpattern', in: '[[:alpha:]]', out: 'pattern outside the subset: a [ in a class (write \\[) at 1: /[[:alpha:]]/' }
     { fn: 'checkpattern', in: '[a-c-e]', out: 'pattern outside the subset: a hyphen after a range at 4: /[a-c-e]/' }
     { fn: 'checkpattern', in: '[a--]', out: 'pattern outside the subset: a range to an unescaped hyphen at 3: /[a--]/' }
+    { fn: 'checkpattern', in: '[--a]', out: 'pattern outside the subset: a hyphen in a class that is neither first, last nor between two characters at 2: /[--a]/' }
+    { fn: 'checkpattern', in: '[^--a]', out: 'pattern outside the subset: a hyphen in a class that is neither first, last nor between two characters at 3: /[^--a]/' }
     { fn: 'checkpattern', in: '[\\d-z]', out: 'pattern outside the subset: a range from a class escape at 1: /[\\d-z]/' }
     { fn: 'checkpattern', in: '[a-\\d]', out: 'pattern outside the subset: a range to a class escape at 3: /[a-\\d]/' }
     { fn: 'checkpattern', in: '[c-a]', out: 'pattern outside the subset: a range out of order at 1: /[c-a]/' }
@@ -348,6 +350,7 @@ primary: pattern: {
     { fn: 'checkpattern', in: '\\{\\}\\[\\]', out: '' }
     { fn: 'checkpattern', in: '[-a]', out: '' }
     { fn: 'checkpattern', in: '[a-]', out: '' }
+    { fn: 'checkpattern', in: '[--]', out: '' }
     { fn: 'checkpattern', in: '[a\\-c]', out: '' }
     { fn: 'checkpattern', in: '[\\b]', out: '' }
     { fn: 'checkpattern', in: '\\x00', out: '' }
