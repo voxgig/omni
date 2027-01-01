@@ -10,7 +10,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Numerics;
 using Voxgig.Omni;
 using Voxgig.Omni.Test;
 
@@ -371,6 +373,80 @@ internal static partial class Program
         }
     }
 
+    // A number of many digits is the double nearest to it, and a tie the even one.
+    private static void NearestDouble()
+    {
+        string zeros = new string('0', 800);
+        string half = "0." + BigInteger.Pow(5, 1075).ToString(CultureInfo.InvariantCulture).PadLeft(1075, '0');
+        string text = "[90071992547409930000e-4,9007199254740993.0000,9007199254740993" + zeros + "e-800,"
+            + "-9007199254740995" + zeros + "E-800," + half + "," + half + "1,-" + half + ",0." + zeros + zeros
+            + "25e1601,1e99999999999999999999,-1e99999999999999999999,-0.0e99999999999999999999,0.1,-1.5e300,"
+            + "9007199254740993]";
+
+        object parsed = Util.Parse(text);
+        string got = Util.JsonStr(parsed);
+        string want = "[9007199254740992,9007199254740992,9007199254740992,-9007199254740996,0,5e-324,0,2.5,"
+            + "null,null,0,0.1,-1.5e+300,9007199254740992]";
+        if (want != got)
+        {
+            throw new InvalidOperationException("omni: numbers of many digits were read as " + got);
+        }
+
+        // Written, a number past the range is null whatever its sign, so the
+        // two are checked as C# holds them.
+        var list = (IList<object>)parsed;
+        if (!(list[8] is double far) || !double.IsPositiveInfinity(far)
+            || !(list[9] is double low) || !double.IsNegativeInfinity(low))
+        {
+            throw new InvalidOperationException(
+                "omni: numbers past the range were read as " + list[8] + " and " + list[9]);
+        }
+    }
+
+    // A pattern, a text it matches and a text it does not. The texts are
+    // strings, spelled with C#'s escapes: a character past ASCII is one
+    // char here, as it is however a spec file spells it.
+    private static void PatternClasses()
+    {
+        var rows = new (string Pattern, string Matched, string Unmatched)[]
+        {
+            (@"\w", "e", "\u00e9"),
+            (@"^\W$", "\u00e9", "e"),
+            (@"\d", "3", "\u0663"),
+            (@"^\D$", "\u0663", "3"),
+            (@"[\w]", "e", "\u00e9"),
+            (@"^[^\w]$", "\u00e9", "e"),
+            (@"^[\W]$", "\u00e9", "e"),
+            (@"[^\W]", "e", "\u00e9"),
+            (@"[\d]", "3", "\u0663"),
+            (@"^[^\d]$", "\u0663", "3"),
+            (@"^[\D]$", "\u0663", "3"),
+            (@"[^\D]", "3", "\u0663"),
+            (@"^[\w.-]+$", "a.b-c", "\u00e9"),
+            (@"e\w", "ee", "e\u0301"),
+            (@"t\b", "\u00e9t\u00e9", "ta"),
+            (@"\bt", "\u00e9t\u00e9", "at"),
+            (@"\Bt", "at", "\u00e9t\u00e9"),
+            (@"t\B", "ta", "\u00e9t\u00e9"),
+            // In a class \b is a backspace, and \s is left as it was.
+            (@"^[\b]$", "\b", "b"),
+            (@"^\w\s\w$", "a\u00a0b", "a-b"),
+        };
+
+        foreach (var row in rows)
+        {
+            string pattern = "/" + row.Pattern + "/";
+            if (!Runner.MatchVal(pattern, row.Matched))
+            {
+                throw new InvalidOperationException("omni: " + pattern + " did not match its text");
+            }
+            if (Runner.MatchVal(pattern, row.Unmatched))
+            {
+                throw new InvalidOperationException("omni: " + pattern + " matched the other text");
+            }
+        }
+    }
+
     private static void ExpectEqual(bool got, bool want, string what)
     {
         if (got != want)
@@ -474,6 +550,8 @@ internal static partial class Program
 
         TestCase("deepequal: two distinct NaNs are structurally equal", NanEquality);
         TestCase("numstr: a number's text is JavaScript's", NumStrText);
+        TestCase("parse: a number of many digits is the nearest double", NearestDouble);
+        TestCase("match: a pattern's \\d, \\w and \\b are ASCII's", PatternClasses);
 
         ExtSuite();
         LiveSuite();

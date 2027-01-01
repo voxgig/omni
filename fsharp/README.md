@@ -46,6 +46,9 @@ let FIB: Subject = fun args -> fib (Convert.ToInt32 args[0])
 
 - .NET and `FSharp.Core` only: `System.Text.Json` for reading,
   `System.Text.RegularExpressions` for `/pattern/` matching.
+- .NET reads `\d`, `\w`, `\s`, `\b`, `.`, and `$` differently from the
+  canonical port: its `\w` takes every letter Unicode has, for example. So
+  the runner spells them out before `Regex` compiles a pattern.
 - A JSON map is a `Dictionary<string, obj>` and a JSON list a `List<obj>`.
   A subject may return any dictionary with string keys and any sequence, so
   an F# list, array, or `Map` result works as it is.

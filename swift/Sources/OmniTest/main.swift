@@ -516,6 +516,87 @@ func checkgrammar() throws {
   }
 }
 
+// A number of many digits is the double nearest to it, and a tie the even one.
+func checknearest() throws {
+  let zeros = String(repeating: "0", count: 800)
+  let tie = "9007199254740993"
+  let text =
+    "[\(tie)\(zeros)e-800,-\(tie)\(zeros)E-800,\(tie).\(zeros),\(tie).\(zeros)1,0.\(zeros)\(tie)\(zeros)e816,"
+    + "1\(zeros)\(zeros)e-1600,\(tie)\(zeros)e99999999999999999999,-\(tie)\(zeros)e99999999999999999999,"
+    + "0.\(zeros)e5,\(tie)]"
+  let parsed = try Json.parse(text)
+  let got = jsonstr(parsed)
+  let want =
+    "[9007199254740992,-9007199254740992,9007199254740992,9007199254740994,9007199254740992,1,null,null,0,"
+    + "9007199254740992]"
+  guard want == got else {
+    throw OmniError("omni: numbers of many digits were read as \(got)")
+  }
+
+  // Written, a number past the range is null whatever its sign, so the two
+  // are checked as Swift holds them.
+  guard case .list(let items) = parsed, case .num(let far) = items[6], case .num(let low) = items[7],
+    Double.infinity == far, -Double.infinity == low
+  else {
+    throw OmniError("omni: numbers past the range were not read as infinite, each with its sign")
+  }
+}
+
+func checkexponentedge() throws {
+  let ones = String(repeating: "1", count: 770)
+  let zeros = String(repeating: "0", count: 900)
+  let text =
+    "[0.\(ones)e-9223372036854775808,-0.\(ones)e-9223372036854775807,1\(zeros)e9223372036854775807,"
+    + "-1\(zeros)E+9223372036854775806,1\(zeros).00000e-9223372036854775806,0.\(zeros)e9223372036854775807,"
+    + "1\(zeros)e-900]"
+  let parsed = try Json.parse(text)
+  let got = jsonstr(parsed)
+  guard "[0,0,null,null,0,0,1]" == got else {
+    throw OmniError("omni: numbers whose exponent is at the edge of Int were read as \(got)")
+  }
+  guard case .list(let items) = parsed, case .num(let far) = items[2], case .num(let low) = items[3],
+    Double.infinity == far, -Double.infinity == low
+  else {
+    throw OmniError("omni: numbers past the range were not read as infinite, each with its sign")
+  }
+}
+
+// A pattern, a text it matches and a text it does not. The texts are
+// Strings, spelled with Swift's escapes: a character past ASCII is the
+// scalar it is here, as it is however a spec file spells it.
+func checkpatternclasses() throws {
+  let rows: [(String, String, String)] = [
+    ("\\w", "e", "\u{e9}"),
+    ("^\\W$", "\u{e9}", "e"),
+    ("\\d", "3", "\u{663}"),
+    ("^\\D$", "\u{663}", "3"),
+    ("[\\w]", "e", "\u{e9}"),
+    ("^[^\\w]$", "\u{e9}", "e"),
+    ("^[\\W]$", "\u{e9}", "e"),
+    ("[^\\W]", "e", "\u{e9}"),
+    ("[\\d]", "3", "\u{663}"),
+    ("^[^\\d]$", "\u{663}", "3"),
+    ("^[\\D]$", "\u{663}", "3"),
+    ("[^\\D]", "3", "\u{663}"),
+    ("^[\\w.-]+$", "a.b-c", "\u{e9}"),
+    ("e\\w", "ee", "e\u{301}"),
+    ("t\\b", "\u{e9}t\u{e9}", "ta"),
+    ("\\bt", "\u{e9}t\u{e9}", "at"),
+    ("\\Bt", "at", "\u{e9}t\u{e9}"),
+    ("t\\B", "ta", "\u{e9}t\u{e9}"),
+    // \s is left as it was.
+    ("^\\w\\s\\w$", "a\u{a0}b", "a-b"),
+  ]
+  for (pattern, matched, unmatched) in rows {
+    guard matchval(.str("/\(pattern)/"), .str(matched)) else {
+      throw OmniError("omni: /\(pattern)/ did not match its text")
+    }
+    guard !matchval(.str("/\(pattern)/"), .str(unmatched)) else {
+      throw OmniError("omni: /\(pattern)/ matched the other text")
+    }
+  }
+}
+
 let args = CommandLine.arguments
 if 1 < args.count {
   ONLY = args[1]
@@ -694,6 +775,9 @@ testcase("parse: an escaped surrogate pair is the literal character") { try chec
 testcase("parse: a lone surrogate escape is refused") { try checkunicodelone() }
 testcase("parse: a text is read by scalar, not by grapheme") { try checkscalars() }
 testcase("parse: a number and a string follow JSON's grammar") { try checkgrammar() }
+testcase("parse: a number of many digits is the nearest double") { try checknearest() }
+testcase("parse: an exponent at the edge of Int is read beside many digits") { try checkexponentedge() }
+testcase("match: a pattern's \\d, \\w and \\b are ASCII's") { try checkpatternclasses() }
 
 extsuite()
 

@@ -440,6 +440,52 @@ if nil ~= DECIMALPOINT then
   end)
 end
 
+-- %w and %s, and `<` on two strings, follow the locale the program adopted.
+local function checkbytes()
+  for _, entry in ipairs({
+    { '/^[a-z]+$/', 'fib', true }, { '/^[a-z]$/', 'B', false }, { '/^[A-Z]$/', 'b', false },
+    { '/^[Z-a]$/', '_', true }, { '/^\\w$/', '\xe9', false }, { '/^\\W$/', '\xe9', true },
+    { '/^[\\w]$/', '\xdd', false }, { '/^\\s$/', '\xa0', false }, { '/^[a-\xff]$/', '\xe9', true },
+  }) do
+    if entry[3] ~= runner.matchval(entry[1], entry[2]) then
+      error('omni: ' .. entry[1] .. ' on ' .. u.quote(entry[2]) .. ' in ' .. os.setlocale(), 0)
+    end
+  end
+
+  local keys = u.jsonstr(u.parse('{"a":1,"B":2,"_":3,"Z":4,"b":5}'))
+  if '{"B":2,"Z":4,"_":3,"a":1,"b":5}' ~= keys then
+    error('omni: keys in the order ' .. keys .. ' in ' .. os.setlocale(), 0)
+  end
+
+  local W = runner.makeRunner(u.map({
+    OMNI = u.map({ version = 1, requires = u.list({ 'wait' }) }),
+    fib = u.map({ g = u.map({ set = u.list({ u.map({ id = 'x', ['in'] = 6, out = 8 }) }) }) }),
+  }))('fib')
+  expectmsg(function()
+    W.runsetflags(W.set('g'), { wait = { a = { cause = 'c' }, B = { cause = 'c' } } }, FIB)
+  end, 'wait names no entry: B')
+end
+
+-- tools/comma_locale.sh names a locale of one byte a character where it has one.
+testcase('locale: a class, a range and an order of keys go by bytes', function()
+  checkbytes()
+
+  local byte = os.getenv('OMNI_BYTE_LOCALE')
+  if nil ~= byte and '' ~= byte then
+    local was = os.setlocale()
+    if nil == os.setlocale(byte) then
+      error('omni: no locale ' .. byte, 0)
+    end
+    local ok, err = pcall(checkbytes)
+    if nil == os.setlocale(was) then
+      error('omni: the run\'s locale was not put back: ' .. was, 0)
+    end
+    if not ok then
+      error(err, 0)
+    end
+  end
+end)
+
 testcase('numstr: a number\'s text is JavaScript\'s, in any locale', function()
   for _, entry in ipairs({
     { 0.1, '0.1' },

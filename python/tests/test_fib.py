@@ -8,7 +8,7 @@ import os
 import tempfile
 import unittest
 
-from voxgig_omni import OmniError, deepequal, makeRunner
+from voxgig_omni import OmniError, deepequal, makeRunner, matchval
 from voxgig_omni.runner import loadspec
 from voxgig_omni.util import jsonstr, numstr
 
@@ -397,6 +397,40 @@ class TestNumStr(unittest.TestCase):
             self.assertEqual(numstr(val), want)
 
         self.assertEqual(jsonstr([0.1, 1e-7, 1e21, -1.5e300]), '[0.1,1e-7,1e+21,-1.5e+300]')
+
+
+class TestPatternClasses(unittest.TestCase):
+    """A pattern's digit, word and boundary escapes are ASCII's, as a RegExp's are."""
+
+    def test_digit_word_and_boundary_are_asciis(self):
+        # A pattern, a text it matches and a text it does not. The texts are
+        # str, spelled with Python's escapes: a character past ASCII is one
+        # character here, as it is however a spec file spells it.
+        for pattern, matched, unmatched in [
+            (r'\w', 'e', '\u00e9'),
+            (r'^\W$', '\u00e9', 'e'),
+            (r'\d', '3', '\u0663'),
+            (r'^\D$', '\u0663', '3'),
+            (r'[\w]', 'e', '\u00e9'),
+            (r'^[^\w]$', '\u00e9', 'e'),
+            (r'^[\W]$', '\u00e9', 'e'),
+            (r'[^\W]', 'e', '\u00e9'),
+            (r'[\d]', '3', '\u0663'),
+            (r'^[^\d]$', '\u0663', '3'),
+            (r'^[\D]$', '\u0663', '3'),
+            (r'[^\D]', '3', '\u0663'),
+            (r'^[\w.-]+$', 'a.b-c', '\u00e9'),
+            (r'e\w', 'ee', 'e\u0301'),
+            (r't\b', '\u00e9t\u00e9', 'ta'),
+            (r'\bt', '\u00e9t\u00e9', 'at'),
+            (r'\Bt', 'at', '\u00e9t\u00e9'),
+            (r't\B', 'ta', '\u00e9t\u00e9'),
+            # In a class \b is a backspace, and \s is left as it was.
+            (r'^[\b]$', '\b', 'b'),
+            (r'^\w\s\w$', 'a\u00a0b', 'a-b'),
+        ]:
+            self.assertTrue(matchval('/' + pattern + '/', matched), pattern)
+            self.assertFalse(matchval('/' + pattern + '/', unmatched), pattern)
 
 
 if __name__ == '__main__':

@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 
@@ -360,6 +361,32 @@ namespace Voxgig.Omni
             return FromElement(doc.RootElement);
         }
 
+        // GetDouble rounds some ties of many digits up, and double.Parse takes
+        // an exponent written far out for zero or for infinite. Neither does
+        // with the digits alone, no zero at either end, and their own exponent.
+        private static double Nearest(string text)
+        {
+            int mark = text.IndexOfAny(new[] { 'e', 'E' });
+            string mantissa = 0 > mark ? text : text.Substring(0, mark);
+            string sign = '-' == text[0] ? "-" : "";
+            int dot = mantissa.IndexOf('.');
+            int wholelen = (0 > dot ? mantissa.Length : dot) - sign.Length;
+            string all = mantissa.Substring(sign.Length).Replace(".", "");
+            string digits = all.Trim('0');
+            if (0 == digits.Length)
+            {
+                return "" == sign ? 0.0 : -0.0;
+            }
+            BigInteger exp = 0 > mark
+                ? BigInteger.Zero
+                : BigInteger.Parse(text.Substring(mark + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+            exp += wholelen - (all.Length - all.TrimStart('0').Length) - 1;
+            string point = 1 < digits.Length ? "." : "";
+            return double.Parse(
+                sign + digits.Substring(0, 1) + point + digits.Substring(1) + "e" + exp.ToString(CultureInfo.InvariantCulture),
+                NumberStyles.Float, CultureInfo.InvariantCulture);
+        }
+
         private static object FromElement(JsonElement element)
         {
             switch (element.ValueKind)
@@ -385,7 +412,7 @@ namespace Voxgig.Omni
                 case JsonValueKind.String:
                     return element.GetString();
                 case JsonValueKind.Number:
-                    return element.GetDouble();
+                    return Nearest(element.GetRawText());
                 case JsonValueKind.True:
                     return true;
                 case JsonValueKind.False:

@@ -265,6 +265,19 @@ module Util =
         with :? InvalidOperationException ->
             unescape (Encoding.UTF8.GetString reader.ValueSpan)
 
+    // GetDouble rounds some ties of many digits up, and Double.Parse takes an
+    // exponent written far out for zero or for infinite. It reads every number
+    // right once the point stands before the first digit that counts.
+    let private nearest (text: string) : double =
+        let parts = text.TrimStart('-').Split('e', 'E')
+        let whole = (parts[0] + ".").IndexOf '.'
+        let all = parts[0].Replace(".", "")
+        let digits = all.TrimStart '0'
+        let written = if 1 < parts.Length then bigint.Parse(parts[1], CultureInfo.InvariantCulture) else 0I
+        let exp = written + bigint (whole - all.Length + digits.Length)
+        let size = Double.Parse("0." + digits + "e" + string exp, CultureInfo.InvariantCulture)
+        if text.StartsWith '-' then -size else size
+
     let rec private read (reader: byref<Utf8JsonReader>) : obj =
         match reader.TokenType with
         | JsonTokenType.StartObject ->
@@ -284,7 +297,7 @@ module Util =
 
             list
         | JsonTokenType.String -> readtext &reader
-        | JsonTokenType.Number -> reader.GetDouble()
+        | JsonTokenType.Number -> nearest (Encoding.UTF8.GetString reader.ValueSpan)
         | JsonTokenType.True -> true
         | JsonTokenType.False -> false
         | _ -> null

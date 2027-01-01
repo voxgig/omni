@@ -506,6 +506,46 @@ def match(flags: dict, index: int, entry: dict, check: Any, base: Any) -> None:
     walk(clone(check), apply)
 
 
+# The canonical's \d and \w are ASCII, and its \b is where a \w meets none.
+ASCIISETS = {
+    'd': '0-9',
+    'D': r'\x00-\x2f\x3a-\U0010ffff',
+    'w': 'A-Za-z0-9_',
+    'W': r'\x00-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\U0010ffff',
+}
+
+
+def asciiclasses(source: str) -> str:
+    """Spell a pattern's digit, word and boundary escapes as the canonical reads them."""
+    out = []
+    inclass = False
+    at = 0
+    while at < len(source):
+        ch = source[at]
+        nxt = source[at + 1:at + 2]
+        at += 1
+        if '\\' == ch and '' != nxt:
+            at += 1
+            if nxt in ASCIISETS:
+                out.append(ASCIISETS[nxt] if inclass else '[' + ASCIISETS[nxt] + ']')
+            elif nxt in ('b', 'B') and not inclass:
+                out.append('(?a:\\' + nxt + ')')
+            else:
+                out.append(ch + nxt)
+        elif inclass:
+            inclass = ']' != ch
+            out.append(ch)
+        elif '[' == ch:
+            inclass = True
+            # A caret opens a class with it, and a bracket right after is a member.
+            opening = re.match(r'\^?\]?', source[at:]).group()
+            out.append(ch + opening)
+            at += len(opening)
+        else:
+            out.append(ch)
+    return ''.join(out)
+
+
 def matchval(check: Any, base: Any) -> bool:
     """Match one leaf: /regex/ or case-insensitive substring for strings."""
     if check is base:
@@ -531,7 +571,10 @@ def matchval(check: Any, base: Any) -> bool:
 
         rem = re.match(r'^/(.+)/$', want, re.DOTALL)
         if rem:
-            return re.search(rem.group(1), basestr) is not None
+            # A pattern that re refuses is refused as it stands: spelled out, a
+            # class escape beside a hyphen would be a range.
+            re.compile(rem.group(1))
+            return re.search(asciiclasses(rem.group(1)), basestr) is not None
 
         return want.lower() in basestr.lower()
 

@@ -94,6 +94,61 @@ let private equality () : unit =
     check (not (deepequal (alist []) (amap []))) "not deepequal([], {})"
     check (not (deepequal (amap [ "x", 1 ]) "{\"x\":1}")) "not deepequal({x:1}, its text)"
 
+/// A number of many digits is the double nearest to it, and a tie the even
+/// one. An exponent can bring its digits back from any distance.
+let private nearest () : unit =
+    let zeros = String('0', 800)
+    let half = "0." + (bigint.Pow(5I, 1075)).ToString().PadLeft(1075, '0')
+
+    for text, want in
+        [ "90071992547409930000e-4", 9007199254740992.0
+          "9007199254740993.0000", 9007199254740992.0
+          "9007199254740993" + zeros + "e-800", 9007199254740992.0
+          "-9007199254740995" + zeros + "E-800", -9007199254740996.0
+          half, 0.0
+          half + "1", 5e-324
+          "-" + half, -0.0
+          "0." + zeros + zeros + "25e1601", 2.5
+          "1e99999999999999999999", Double.PositiveInfinity
+          "-1e99999999999999999999", Double.NegativeInfinity
+          "-0.0e99999999999999999999", -0.0
+          "0.1", 0.1
+          "-1.5e+300", -1.5e300 ] do
+        let got = parse text :?> double
+        check (BitConverter.DoubleToInt64Bits want = BitConverter.DoubleToInt64Bits got) $"{text} was read as {got}"
+
+/// A pattern, the texts it matches, and the texts it does not.
+let private patterns () : unit =
+    for pattern, matched, unmatched in
+        [ @"\w", [ "e" ], [ "é" ]
+          @"^\W$", [ "é" ], [ "e" ]
+          @"\d", [ "3" ], [ "٣" ]
+          @"^\D$", [ "٣" ], [ "3" ]
+          @"^\s$", [ " "; "\u00a0"; "\ufeff" ], [ "\u0085"; "s" ]
+          @"^\S$", [ "\u0085"; "s" ], [ "\ufeff" ]
+          @"[\w]", [ "e" ], [ "é" ]
+          @"^[^\w]$", [ "é" ], [ "e" ]
+          @"^[\D\s]$", [ "٣"; " " ], [ "3" ]
+          @"[^\D]", [ "3" ], [ "٣" ]
+          @"^[a-\d]$", [ "a"; "-"; "3" ], [ "b" ]
+          @"^[\w-.]+$", [ "a-b.c" ], [ "a+b" ]
+          @"^[\s-a]$", [ " "; "-"; "a" ], [ "b" ]
+          @"^[a-z-[b]$", [ "b"; "["; "-" ], [ "B" ]
+          @"t\b", [ "été" ], [ "ta" ]
+          @"\Bt", [ "at" ], [ "été" ]
+          @"^.$", [ "é"; "\u0085" ], [ "\n"; "\r"; "\u2028" ]
+          @"^[.$]$", [ "."; "$" ], [ "a" ]
+          @"^[\].]$", [ "]"; "." ], [ "a" ]
+          "^[\\\n\\w]$", [ "\n"; "e" ], [ "é" ]
+          @"e\.$", [ "e." ], [ "e.\n"; "ee" ]
+          "a|[]", [ "a" ], [ "b"; "]" ]
+          "^[^]$", [ "]"; "\n" ], [ "" ]
+          @"^[\b\]]$", [ "\b"; "]" ], [ "b" ]
+          @"^a\\\$b$", [ @"a\$b" ], [ @"a\$b" + "\n" ] ] do
+        let verdict (text: string) = Runner.matchval ("/" + pattern + "/") text
+        check (List.forall verdict matched) (pattern + " matches " + jsonstr (alist (List.map box matched)))
+        check (not (List.exists verdict unmatched)) (pattern + " matches none of " + jsonstr (alist (List.map box unmatched)))
+
 let run () : unit =
     let entry = amap []
 
@@ -148,6 +203,9 @@ let run () : unit =
         same Double.PositiveInfinity (parse "1e999")
         let deep = String.replicate 200 "[" + String.replicate 200 "]"
         same deep (jsonstr (parse deep)))
+
+    testcase "parse: a number of many digits is the nearest double" nearest
+    testcase "match: a pattern reads a text as the canonical's RegExp does" patterns
 
     testcase "parse: keeps a lone surrogate, and reads a pair as one character" (fun () ->
         let text = """{"\ud800":"\udc00\b\f\n\r\t\\\"\/\u0041"}"""

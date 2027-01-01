@@ -334,6 +334,48 @@ module Runner =
             List<obj>(items |> Seq.cast<obj> |> Seq.map (fun item -> fixjson item donull))
         | _ -> value
 
+    // What .NET reads another way than the canonical's RegExp, spelled out.
+    let private SETS =
+        Map
+            [ 'd', "0-9"
+              'D', @"\0-\x2f\x3a-\uffff"
+              'w', "0-9A-Z_a-z"
+              'W', @"\0-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\uffff"
+              's', @"\t-\r\x20\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+              'S',
+              @"\0-\x08\x0e-\x1f\x21-\x9f\xa1-\u167f\u1681-\u1fff\u200b-\u2027\u202a-\u202e"
+              + @"\u2030-\u205e\u2060-\u2fff\u3001-\ufefe\uff00-\uffff" ]
+
+    let private MARKS =
+        let word = "[" + SETS['w'] + "]"
+
+        Map
+            [ ".", @"[^\n\r\u2028\u2029]"
+              "$", @"\z"
+              "[]", "(?!)"
+              "[^]", @"[\0-\uffff]"
+              @"\b", $"(?:(?<={word})(?!{word})|(?<!{word})(?={word}))"
+              @"\B", $"(?:(?<={word})(?={word})|(?<!{word})(?!{word}))" ]
+
+    let private spelled (pattern: string) : string =
+        // In a class, a bracket is a member, and so is a hyphen beside a set.
+        let members (found: Match) : string =
+            match found.Groups[2].Value with
+            | "" when "[" = found.Value -> @"\["
+            | "" -> found.Value
+            | name ->
+                let hyphen (group: int) = found.Groups[group].Value.Replace("-", @"\-")
+                hyphen 1 + SETS[name[0]] + hyphen 3
+
+        let token (found: Match) : string =
+            match MARKS.TryFind found.Value, found.Value[0] with
+            | Some spelling, _ -> spelling
+            | _, '[' -> "[" + Regex.Replace(found.Value.Substring 1, @"(-?)\\([dDsSwW])(-?)|\\.|\[", members)
+            | _, '\\' when SETS.ContainsKey found.Value[1] -> "[" + SETS[found.Value[1]] + "]"
+            | _ -> found.Value
+
+        Regex.Replace(pattern, @"(?s)\\.|\[(?:\\.|[^]\\])*\]|[.$]", token)
+
     /// Match one leaf: /regex/ or case-insensitive substring for strings.
     let matchval (check: obj) (basis: obj) : bool =
         let isnone = not (given basis) || Object.Equals(NULLMARK, basis)
@@ -350,7 +392,7 @@ module Runner =
 
             if 2 < want.Length && want.StartsWith '/' && want.EndsWith '/' then
                 try
-                    Regex.IsMatch(text, want.Substring(1, want.Length - 2))
+                    Regex.IsMatch(text, spelled (want.Substring(1, want.Length - 2)))
                 with :? ArgumentException ->
                     false
             else

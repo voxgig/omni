@@ -16,10 +16,12 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <memory>
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "../src/omni.hpp"
@@ -762,6 +764,33 @@ void localepoint() {
   }
 }
 
+// A std::regex is made with the global C++ locale, which setlocale leaves as
+// it is. tools/comma_locale.sh names one of one byte a character.
+void patternlocale() {
+  // Setting the global locale sets the C one too, which this run has adopted.
+  std::string adopted = std::setlocale(LC_ALL, nullptr);
+  std::locale was = std::locale::global(std::locale(std::getenv("OMNI_BYTE_LOCALE")));
+  std::string failed;
+  for (const auto& entry : std::vector<std::tuple<std::string, std::string, bool>>{
+           {"/^\\w$/", "\xe9", false},       {"/^\\W$/", "\xe9", true},
+           {"/^[\\w]$/", "\xdd", false},     {"/a\\b/", "a\xe9", true},
+           {"/^[[:alpha:]]$/", "\xe9", false}, {"/^[a-z]+: -3$/", "negative index: -3", false},
+           {"/^[a-z ]+: -3$/", "negative index: -3", true}}) {
+    if (std::get<2>(entry) != omni::matchval(omni::Json::str(std::get<0>(entry)),
+                                             omni::Json::str(std::get<1>(entry)))) {
+      failed += " " + std::get<0>(entry);
+    }
+  }
+  std::locale::global(was);
+  if (nullptr == std::setlocale(LC_ALL, adopted.c_str())) {
+    throw std::runtime_error("omni: the run's locale was not put back: " + adopted);
+  }
+  if (!failed.empty()) {
+    throw std::runtime_error("omni: in " + std::string(std::getenv("OMNI_BYTE_LOCALE")) +
+                             " a pattern answered otherwise:" + failed);
+  }
+}
+
 void numberwritten() {
   for (const auto& entry : NUMBERS) {
     std::string got = omni::numstr(entry.first);
@@ -913,6 +942,10 @@ int main(int argc, char** argv) {
   testcase("parse: a lone surrogate escape is refused", unicodelone);
   if (nullptr != std::getenv("OMNI_DECIMAL_POINT")) {
     testcase("locale: the decimal point is the one this run asks for", localepoint);
+  }
+  const char* bytelocale = std::getenv("OMNI_BYTE_LOCALE");
+  if (nullptr != bytelocale && '\0' != *bytelocale) {
+    testcase("locale: a pattern's classes are the same in every locale", patternlocale);
   }
   testcase("numstr: a number's text is JavaScript's, in any locale", numberwritten);
   testcase("parse: a number is read with '.', in any locale", numberread);

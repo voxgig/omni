@@ -737,6 +737,35 @@ fn regex_matching() {
     assert!(!Regex::new("\\d+\\.\\d+").unwrap().is_match("pi is 314"));
 }
 
+// A pattern, a text it matches and a text it does not. The texts are strs,
+// spelled with Rust's escapes: a character past ASCII is one char here, as
+// it is however a spec file spells it.
+#[test]
+fn regex_word_is_ascii() {
+    use voxgig_omni::Regex;
+
+    for (pattern, matched, unmatched) in [
+        ("\\w", "e", "\u{e9}"),
+        ("^\\W$", "\u{e9}", "e"),
+        ("[\\w]", "e", "\u{e9}"),
+        ("^[^\\w]$", "\u{e9}", "e"),
+        ("^[\\W]$", "\u{e9}", "e"),
+        ("[^\\W]", "e", "\u{e9}"),
+        ("^[\\w.-]+$", "a.b-c", "\u{e9}"),
+        ("^[\\w]+$", "a1_", "\u{663}"),
+    ] {
+        let regex = Regex::new(pattern).unwrap();
+        assert!(
+            regex.is_match(matched),
+            "omni: /{pattern}/ did not match its text"
+        );
+        assert!(
+            !regex.is_match(unmatched),
+            "omni: /{pattern}/ matched the other text"
+        );
+    }
+}
+
 #[test]
 fn deepequal_nan() {
     use voxgig_omni::deepequal;

@@ -40,6 +40,10 @@ needs no composer install.
   make; see `DOCS.md`, per-port variance.
 - Absence is the `Voxgig\Omni\Absent` singleton.
 - A number is written with `.`, in the fewest digits that read back,
-  whatever the process's locale. `make test` runs the suite a second time
-  in a locale with a decimal comma, which `tools/comma_locale.sh` builds
-  where the system has none.
+  whatever the process's locale. Where the program has adopted a locale
+  other than `C` or `C.UTF-8`, a pattern is matched with `LC_CTYPE` set
+  to `C` and put back after, since PCRE would build its classes from the
+  program's.
+  `make test` runs the suite a second time in a locale with a decimal
+  comma, which `tools/comma_locale.sh` builds where the system has none,
+  along with a single-byte one that a test adopts.
