@@ -5,7 +5,9 @@
 
 package voxgig.omni.test
 
+import java.util.Locale
 import java.util.regex.Pattern
+import scala.collection.immutable.ListMap
 
 import voxgig.omni.*
 
@@ -22,6 +24,32 @@ object Ext:
     val shift = ctx.get("shift").asnum.getOrElse(0.0)
     def shifted(value: Json): Json = value.asnum.fold(value)(num => Json.num(num + shift))
     Fib.fibrange(shifted(args(1)), shifted(args(2)))
+
+  // The pattern pins reach matchval and checkpattern through these subjects,
+  // which count their calls so that the suite can tell a skipped entry.
+  private var patterncalls = 0
+
+  val MATCHVAL: Subject = args =>
+    patterncalls += 1
+    Json.Bool(Runner.matchval(args.head, args(1)))
+
+  val CHECKPATTERN: Subject = args =>
+    patterncalls += 1
+    val source = args.head.asstr.getOrElse {
+      throw IllegalArgumentException("checkpattern: the source is no text")
+    }
+    Json.str(Runner.checkpattern(source).getOrElse(""))
+
+  def patternentries(value: Json): Int =
+    val fn = value.get("fn").asstr
+    val own = if fn.contains("matchval") || fn.contains("checkpattern") then 1 else 0
+    val kids = value.asmap.map(_.values.toList).orElse(value.aslist).getOrElse(List())
+    own + kids.map(patternentries).sum
+
+  // Every group of the section, as the spec that was loaded names them.
+  def patterngroups(): Unit =
+    val P = Runner.makeRunner(Main.specfile("ext.json"), Main.fibprovider(0.0)).runner("pattern")
+    for group <- P.spec.asmap.get.keys do P.runset(P.set(group))
 
   def runner(spec: Json): RunPack = Runner.makeRunner(spec, Main.fibprovider(0.0)).runner("fib")
 
@@ -47,6 +75,39 @@ object Ext:
   def waitflag(id: String, cause: String): Json =
     Json.map(id -> Json.map("cause" -> Json.str(cause)))
 
+  val OUTSIDE = "pattern outside the subset: "
+  val LAZY = "a lazy quantifier (the greedy one matches the same texts)"
+  val HALF = "half of a character past the BMP"
+  val HIGH = "\ud83d"
+  val LOW = "\ude00"
+
+  def raises(message: String)(run: => Unit): Unit =
+    try run
+    catch
+      case err: OmniError =>
+        if message != err.text then
+          throw IllegalStateException(s"omni: expected [$message], got [${err.text}]")
+        return
+
+    throw IllegalStateException(s"omni: expected an OmniError: $message")
+
+  def found(want: String, value: String, expected: Boolean): Unit =
+    val got = Runner.matchval(Json.str(want), Json.str(value))
+    if expected != got then
+      val pair = Util.jsonstr(Json.list(Json.str(want), Json.str(value)))
+      throw IllegalStateException(s"omni: matchval $pair gave $got")
+
+  // No sentence stands for a source inside the subset.
+  def checked(source: String, what: Option[String]): Unit =
+    val want = what.map(text => s"$OUTSIDE$text: /$source/")
+    val got = Runner.checkpattern(source)
+    if want != got then
+      throw IllegalStateException(
+        s"omni: checkpattern ${Util.jsonstr(Json.str(source))} gave [$got], not [$want]",
+      )
+
+  def nest(open: String, depth: Int): String = open * depth + "a" + ")" * depth
+
   def suite(): Unit =
     val R = Runner.makeRunner(Main.specfile("ext.json"), Main.fibprovider(0.0)).runner("fib")
 
@@ -59,6 +120,21 @@ object Ext:
     testcase("ctxargs") { R.runset(R.set("ctxargs"), Some(FIBSHIFTED)) }
     testcase("fn") { R.runset(R.set("fn"), Some(FIB)) }
     testcase("wait") { R.runset(R.set("wait"), Some(FIB)) }
+
+    testcase("pattern") {
+      patterncalls = 0
+      patterngroups()
+      val entries = patternentries(Runner.loadspec(Main.specfile("ext.json")))
+      if 0 == entries || entries != patterncalls then
+        throw IllegalStateException(s"omni: pattern: ran $patterncalls of $entries entries")
+    }
+
+    testcase("pattern: every answer is the same in every locale") {
+      val before = Locale.getDefault
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+      try patterngroups()
+      finally Locale.setDefault(before)
+    }
 
     testcase("a waiting entry that passes fails the set") {
       val W = runner(v1(List("wait"), Json.map(
@@ -233,4 +309,133 @@ object Ext:
         A.runsetflags(A.set("g"), Flags(all = true), Some(FIB))
       }
       refuses("""^omni: fib\[0\]: result mismatch""") { A.runset(A.set("g"), Some(FIB)) }
+    }
+
+    testcase("an entry whose want is a pattern outside the subset fails, with the gate's sentence") {
+      val R = runner(v1(List(),
+        Json.map("in" -> Json.num(-3), "err" -> Json.str("/index+?/")),
+        Json.map(
+          "in" -> Json.num(5), "out" -> Json.num(5),
+          "match" -> Json.map("out" -> Json.str("/5{,2}/")),
+        ),
+        Json.map("in" -> Json.num(6), "out" -> Json.num(8)),
+      ))
+      val lazyline = s"fib[0]: $OUTSIDE$LAZY at 6: /index+?/\n"
+      val countline = s"fib[1]: ${OUTSIDE}a { that opens no count (write \\{) at 1: /5{,2}/\n"
+
+      def message(run: => Unit): String =
+        try
+          run
+          ""
+        catch case err: OmniError => err.text
+
+      val all = message(R.runsetflags(R.set("g"), Flags(all = true), Some(FIB)))
+      val both = all.contains(lazyline) && all.contains(countline)
+      if !all.startsWith("omni: fib: 2 of 3 entries failed\n") || !both then
+        throw IllegalStateException(s"omni: with all, got [$all]")
+
+      val first = message(R.runset(R.set("g"), Some(FIB)))
+      if !first.startsWith("omni: " + lazyline) then
+        throw IllegalStateException(s"omni: without all, got [$first]")
+    }
+
+    testcase("matchval raises on a pattern outside the subset") {
+      raises(s"omni: $OUTSIDE$LAZY at 2: /a+?/") {
+        Runner.matchval(Json.str("/a+?/"), Json.str("aa"))
+      }
+      raises(s"omni: ${OUTSIDE}a { that opens no count (write \\{) at 1: /a{,3}/") {
+        Runner.matchval(Json.str("/a{,3}/"), Json.str("a{,3}"))
+      }
+    }
+
+    testcase("equality and the form of a want come before the gate") {
+      found("/a+?/", "/a+?/", true)
+      found("a+?", "xA+?x", true)
+      found("/a\n+?/", "x/A\n+?/x", true)
+      found("/a\r+?/", "x/A\r+?/x", true)
+      found("/a\u2028+?/", "x/A\u2028+?/x", true)
+      found("/a\u2029+?/", "x/A\u2029+?/x", true)
+      found("//", "a//b", true)
+    }
+
+    testcase("checkpattern answers with nothing or one sentence") {
+      checked("a+", None)
+      checked("a+?", Some(s"$LAZY at 2"))
+      checked("", Some("an empty pattern at 0"))
+    }
+
+    testcase("half of a character past the BMP is outside, wherever it stands") {
+      checked(HIGH, Some(s"$HALF at 0"))
+      checked(LOW, Some(s"$HALF at 0"))
+      checked("a" + LOW, Some(s"$HALF at 1"))
+      checked(LOW + HIGH, Some(s"$HALF at 0"))
+      checked("\\" + HIGH, Some(s"$HALF at 1"))
+      checked("[" + HIGH + "]", Some(s"$HALF at 1"))
+      checked("a" + HIGH + "+", Some(s"$HALF at 1"))
+      checked("(?:" + HIGH + LOW + ")+", None)
+      checked(HIGH + LOW + "+", Some("a quantifier on a character past the BMP (group it) at 2"))
+      checked("[" + HIGH + LOW + "]", Some("a character past the BMP in a class at 1"))
+      checked("\\ud83d", Some(s"$HALF at 0"))
+      checked("\\ud83d\\ude00", Some(s"$HALF at 0"))
+    }
+
+    testcase("half of a character past the BMP in a text is a unit like any other") {
+      found("/^.$/", HIGH, true)
+      found("/^.$/", LOW, true)
+      found("/^..$/", HIGH + LOW, true)
+      found("/^.$/", HIGH + LOW, false)
+      found("/^..$/", LOW + HIGH, true)
+      found("/^[^a]$/", HIGH, true)
+      found("/^\\W$/", LOW, true)
+      found("/^\\w$/", LOW, false)
+      found("/^\\S$/", HIGH, true)
+      found("/a.b/", "a" + HIGH + "b", true)
+      found("/^a.b$/", "a" + HIGH + LOW + "b", false)
+      found("/\\bx/", HIGH + "x", true)
+      found("/^\\D\\D$/", LOW + LOW, true)
+      found("x", HIGH + "X" + LOW, true)
+      found(HIGH, HIGH, true)
+      found(HIGH, "a" + HIGH + "b", true)
+      raises(s"omni: $OUTSIDE$HALF at 0: /$HIGH/") {
+        Runner.matchval(Json.str("/" + HIGH + "/"), Json.str("a" + HIGH))
+      }
+    }
+
+    testcase("a count and a nesting are held at their bounds, whatever the digits") {
+      val inside = List(
+        "a{0999}", "a{1000}", "a{0,1000}", "a{1000,}", "((a{10}){10}){10}", "(a{0}){1000}",
+        "(a{1000}){0}", "(a?){1000}", "(a{1000})*", "\\xff", "\\uffff", "\\u0000",
+        "[\\x00-\\uffff]", "\\ud7ff\\ue000",
+      )
+      for source <- inside do checked(source, None)
+      val past = List(
+        "a{1001}", "a{01000}", "a{1000,1001}", "a{4294967297}", "a{18446744073709551617}",
+        "a{99999999999999999999}",
+      )
+      for source <- past do checked(source, Some("a count past 1000 at 1"))
+      checked("a{2,1}", Some("a count out of order at 1"))
+      checked("((a{10}){10}){11}", Some("counts that multiply past 1000 at 0"))
+      checked("(a{2}){501}", Some("counts that multiply past 1000 at 0"))
+
+      checked(nest("(", 50), None)
+      checked(nest("(?:", 50), None)
+      checked(nest("(", 51), Some("groups nested past 50 at 50"))
+
+      val many = "a" * 70000
+      checked(many + "b", None)
+      checked(many + "+?", Some(s"$LAZY at 70001"))
+
+      val text = "a" + "x" * 1000 + "b"
+      found("/^a[^b]{1000}b$/", text, true)
+      found("/^a[^b]{999}b$/", text, false)
+      found("/^(?:ax*)+b$/", text, true)
+    }
+
+    testcase("jsonstr writes the keys of a map in the order of their code units") {
+      val keys = List("b", "a", "\uffee", HIGH + LOW, "10", "9", "\u00e9", "e\u0301", "Z")
+      val built = Json.JMap(ListMap.from(keys.map(key => key -> Json.num(1))))
+      val want = "{\"10\":1,\"9\":1,\"Z\":1,\"a\":1,\"b\":1,\"e\u0301\":1,\"\u00e9\":1,\"" +
+        HIGH + LOW + "\":1,\"\uffee\":1}"
+      val got = Util.jsonstr(built)
+      if want != got then throw IllegalStateException(s"omni: jsonstr gave $got")
     }

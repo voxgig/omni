@@ -93,10 +93,12 @@ object Main:
               case Some(num) => Fib.fib(Json.num(num + shift))
               case None      => Fib.fib(args.head)
           )
-        case "fibseq"   => Some(FIBSEQ)
-        case "fibrange" => Some(FIBRANGE)
-        case "fibinfo"  => Some(FIBINFO)
-        case _          => None
+        case "fibseq"       => Some(FIBSEQ)
+        case "fibrange"     => Some(FIBRANGE)
+        case "fibinfo"      => Some(FIBINFO)
+        case "matchval"     => Some(Ext.MATCHVAL)
+        case "checkpattern" => Some(Ext.CHECKPATTERN)
+        case _              => None
       },
       client = Some(options => fibprovider(options.get("shift").asnum.getOrElse(0.0))),
       contextify = Some(value =>
