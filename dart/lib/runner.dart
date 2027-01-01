@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'pattern.dart';
 import 'util.dart';
 
 /// The function under test. Arguments arrive as JSON values; failure is
@@ -294,6 +295,31 @@ dynamic nullmodifier(dynamic val, List<String> path) {
 
 /// Match one leaf: /regex/ or case-insensitive substring for strings.
 bool matchval(dynamic check, dynamic base) {
+  final verdict = _matchleaf(check, base);
+  if (verdict is String) {
+    throw OmniError('omni: $verdict');
+  }
+  return true == verdict;
+}
+
+// The source of a want that is a pattern: it stands in slashes, with at
+// least one unit between them and no line end among them.
+String? _sourceof(String want) {
+  if (want.length < 3 || 0x2f != want.codeUnitAt(0) || 0x2f != want.codeUnitAt(want.length - 1)) {
+    return null;
+  }
+  for (var at = 1; at < want.length - 1; at++) {
+    final unit = want.codeUnitAt(at);
+    if (0x0a == unit || 0x0d == unit || 0x2028 == unit || 0x2029 == unit) {
+      return null;
+    }
+  }
+  return want.substring(1, want.length - 1);
+}
+
+// Whether the want is found in the value, or the gate's sentence for a
+// pattern outside the subset.
+Object _matchleaf(dynamic check, dynamic base) {
   if (deepequal(check, base)) {
     return true;
   }
@@ -315,12 +341,9 @@ bool matchval(dynamic check, dynamic base) {
 
     final basestr = stringify(base);
 
-    if (2 < want.length && want.startsWith('/') && want.endsWith('/')) {
-      try {
-        return RegExp(want.substring(1, want.length - 1)).hasMatch(basestr);
-      } on FormatException {
-        return false;
-      }
+    final source = _sourceof(want);
+    if (null != source) {
+      return checkpattern(source) ?? RegExp(source).hasMatch(basestr);
     }
 
     return basestr.toLowerCase().contains(want.toLowerCase());
@@ -694,7 +717,7 @@ class RunPack {
     if (null != entryerr) {
       final istrue = true == entryerr;
 
-      if (istrue || matchval(entryerr, errmessage(err))) {
+      if (istrue || _found(label, index, entry, entryerr, errmessage(err))) {
         if (null != entry['match']) {
           _match(label, index, entry, entry['match'], {
             'in': entry['in'],
@@ -781,12 +804,21 @@ class RunPack {
           stringify(check), 'absent');
     }
 
-    if (matchval(check, baseval)) {
+    if (_found(label, index, entry, check, baseval)) {
       return;
     }
 
     throw _fail(label, index, entry, 'match failed at ${_at(path)}',
         stringify(check), stringify(baseval));
+  }
+
+  // The runner's own use of a want: a pattern the gate refuses fails the entry.
+  bool _found(String label, int index, Map entry, dynamic check, dynamic base) {
+    final verdict = _matchleaf(check, base);
+    if (verdict is String) {
+      throw _fail(label, index, entry, verdict);
+    }
+    return true == verdict;
   }
 
   String _at(List<String> path) => path.isEmpty ? '<root>' : pathify(path);

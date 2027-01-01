@@ -29,6 +29,7 @@ A subject is `dynamic Function(List<dynamic> args)`.
 |---|---|
 | `lib/runner.dart` | the runner |
 | `lib/util.dart` | clone, deep equality, path lookup, walk, stringify |
+| `lib/pattern.dart` | the gate of the pattern subset: `checkpattern` |
 | `lib/omni.dart` | the public API |
 | `test/fib.dart` | the system under test |
 | `test/run.dart` | the shared conformance suite |
@@ -37,5 +38,11 @@ A subject is `dynamic Function(List<dynamic> args)`.
 
 - Standard library only: `dart:convert` for parsing, `RegExp` for
   `/pattern/` matching.
+- A `/pattern/` want is matched by `RegExp` with no flag, after
+  `checkpattern` has taken its source. A Dart string is UTF-16, as a
+  JavaScript string is, so a pattern and a text are read by the same
+  units. A source outside the subset is refused with one sentence:
+  `matchval` throws it in an `OmniError`, and the runner fails the entry
+  with it. The subset is in `DOCS.md`, section 2.8.
 - Absence is the `Absent` singleton (`ABSENT`); `null` is a real JSON null.
 - `int` and `double` results both work: numbers compare by value.
