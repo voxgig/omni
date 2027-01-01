@@ -34,6 +34,33 @@ let fibctxsub args = Fib.fibctx (List.nth args 0)
    it must not satisfy an __UNDEF__ (absent) match assertion. *)
 let undefsub _args = JMap [ ("a", Str "__UNDEF__") ]
 
+(* The pattern pins reach matchval and checkpattern through these subjects,
+   which count their calls so that the suite can tell a skipped entry. *)
+let patterncalls = ref 0
+
+let matchvalsub args =
+  incr patterncalls;
+  match args with
+  | [ want; value ] -> Bool (matchval want value)
+  | _ -> raise (Failure "omni: matchval takes a want and a value")
+
+let checkpatternsub args =
+  incr patterncalls;
+  match args with
+  | [ Str source ] -> Str (match checkpattern source with Some sentence -> sentence | None -> "")
+  | _ -> raise (Failure "omni: checkpattern takes one text")
+
+(* How many entries of a spec name one of the two subjects. *)
+let rec patternentries value =
+  match value with
+  | JList entries -> List.fold_left (fun sum entry -> sum + patternentries entry) 0 entries
+  | JMap entries ->
+    let own =
+      match List.assoc_opt "fn" entries with Some (Str ("matchval" | "checkpattern")) -> 1 | _ -> 0
+    in
+    List.fold_left (fun sum (_, entry) -> sum + patternentries entry) own entries
+  | _ -> 0
+
 (* The provider hosts the system under test. `shift` offsets the Fibonacci
    index, so that a client-specific subject is observably different.
    `contextify` marks the map, so the context group can prove the hook
@@ -54,6 +81,8 @@ let rec fibprovider shift =
           | "fibseq" -> Some fibseqsub
           | "fibrange" -> Some fibrangesub
           | "fibinfo" -> Some fibinfosub
+          | "matchval" -> Some matchvalsub
+          | "checkpattern" -> Some checkpatternsub
           | _ -> None);
     client =
       Some
@@ -657,8 +686,237 @@ let extsuite () =
       let pack = extrunner (v1 "" {|{"in":5,"out":6},{"in":6,"out":8},{"in":7,"out":14}|}) in
       refuses
         (fun () -> pack.runsetflags ~all:true (pack.set "g") default_flags (Some fibsub))
-        {|^omni: fib: 2 of 3 entries failed\n.*fib\[0\]: result mismatch.*fib\[2\]: result mismatch|};
+        {|^omni: fib: 2 of 3 entries failed\n[\s\S]*fib\[0\]: result mismatch[\s\S]*fib\[2\]: result mismatch|};
       refuses (fun () -> pack.runset (pack.set "g") (Some fibsub)) {|^omni: fib\[0\]: result mismatch|})
+
+(* ---- the pattern subset (spec/ext.json, section pattern) ------------ *)
+
+let outside = "pattern outside the subset: "
+let lazyat = outside ^ "a lazy quantifier (the greedy one matches the same texts) at "
+let nocountat = outside ^ "a { that opens no count (write \\{) at "
+
+let same want got =
+  if want <> got then raise (Failure ("omni: expected " ^ String.escaped want ^ ", got " ^ String.escaped got))
+
+let holds label flag = if not flag then raise (Failure ("omni: " ^ label))
+
+(* The message of the Omni_error that `run` raises. *)
+let omnimessage run =
+  match run () with
+  | _ -> raise (Failure "omni: expected a failure")
+  | exception Omni_error message -> message
+
+let said source = match checkpattern source with Some sentence -> sentence | None -> "nothing"
+
+(* The bytes of a text, and the UTF-16 units they are read as. A run that is
+   no UTF-8 is one U+FFFD, and the byte that ended it is read again. *)
+let utf8units =
+  [
+    ([ 0x41 ], [ 0x0041 ]);
+    ([ 0x7F ], [ 0x007F ]);
+    ([ 0xC2; 0x80 ], [ 0x0080 ]);
+    ([ 0xC3; 0xA9 ], [ 0x00E9 ]);
+    ([ 0xDF; 0xBF ], [ 0x07FF ]);
+    ([ 0xE0; 0xA0; 0x80 ], [ 0x0800 ]);
+    ([ 0xE4; 0xB8; 0xAD ], [ 0x4E2D ]);
+    ([ 0xED; 0x9F; 0xBF ], [ 0xD7FF ]);
+    ([ 0xEE; 0x80; 0x80 ], [ 0xE000 ]);
+    ([ 0xEF; 0xBF; 0xBD ], [ 0xFFFD ]);
+    ([ 0xEF; 0xBF; 0xBF ], [ 0xFFFF ]);
+    ([ 0xF0; 0x90; 0x80; 0x80 ], [ 0xD800; 0xDC00 ]);
+    ([ 0xF0; 0x9F; 0x98; 0x80 ], [ 0xD83D; 0xDE00 ]);
+    ([ 0xF4; 0x8F; 0xBF; 0xBF ], [ 0xDBFF; 0xDFFF ]);
+    ([ 0xEF; 0xBB; 0xBF; 0x41 ], [ 0xFEFF; 0x0041 ]);
+    ([ 0x80 ], [ 0xFFFD ]);
+    ([ 0xBF ], [ 0xFFFD ]);
+    ([ 0xC3 ], [ 0xFFFD ]);
+    ([ 0xC3; 0x41 ], [ 0xFFFD; 0x0041 ]);
+    ([ 0xE2; 0x82 ], [ 0xFFFD ]);
+    ([ 0xE2; 0x82; 0x41 ], [ 0xFFFD; 0x0041 ]);
+    ([ 0xF0; 0x9F; 0x98 ], [ 0xFFFD ]);
+    ([ 0xF0; 0x9F; 0x41 ], [ 0xFFFD; 0x0041 ]);
+    ([ 0xC0; 0x80 ], [ 0xFFFD; 0xFFFD ]);
+    ([ 0xC1; 0xBF ], [ 0xFFFD; 0xFFFD ]);
+    ([ 0xE0; 0x80; 0x80 ], [ 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xE0; 0x9F; 0xBF ], [ 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xF0; 0x80; 0x80; 0x80 ], [ 0xFFFD; 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xF0; 0x8F; 0xBF; 0xBF ], [ 0xFFFD; 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xED; 0xA0; 0x80 ], [ 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xED; 0xBF; 0xBF ], [ 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xED; 0xA0; 0xBD; 0xED; 0xB8; 0x80 ], [ 0xFFFD; 0xFFFD; 0xFFFD; 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xF4; 0x90; 0x80; 0x80 ], [ 0xFFFD; 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xF5; 0x80; 0x80; 0x80 ], [ 0xFFFD; 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xF8; 0x88; 0x80; 0x80; 0x80 ], [ 0xFFFD; 0xFFFD; 0xFFFD; 0xFFFD; 0xFFFD ]);
+    ([ 0xFE ], [ 0xFFFD ]);
+    ([ 0xFF ], [ 0xFFFD ]);
+    ([ 0x41; 0xFF; 0x42 ], [ 0x0041; 0xFFFD; 0x0042 ]);
+    ([ 0x61; 0xF1; 0x80; 0x80; 0xE1; 0x80; 0xC2; 0x62; 0x80; 0x63; 0x80; 0xBF; 0x64 ],
+      [ 0x0061; 0xFFFD; 0xFFFD; 0xFFFD; 0x0062; 0xFFFD; 0x0063; 0xFFFD; 0xFFFD; 0x0064 ]);
+  ]
+
+(* What another rule of reading would find, and three wants that are texts. *)
+let utf8wants =
+  [
+    ([ 0xC3 ], "/^\\u00c3$/", false);
+    ([ 0xC3 ], "/^$/", false);
+    ([ 0xC3 ], "/^\\ufffd\\ufffd$/", false);
+    ([ 0xE2; 0x82 ], "/^\\ufffd\\ufffd$/", false);
+    ([ 0xF0; 0x9F; 0x98 ], "/^\\ufffd\\ufffd\\ufffd$/", false);
+    ([ 0xED; 0xA0; 0x80 ], "/^\\ufffd$/", false);
+    ([ 0xED; 0xA0; 0x80 ], "/^.$/", false);
+    ([ 0xF0; 0x9F; 0x98; 0x80 ], "/^.$/", false);
+    ([ 0xEF; 0xBB; 0xBF; 0x41 ], "/^A$/", false);
+    ([ 0x41; 0xFF; 0x42 ], "/^AB$/", false);
+    ([ 0x41; 0xFF; 0x42 ], "b", true);
+    ([ 0xC3 ], "a", false);
+    ([ 0xF0; 0x9F; 0x98 ], "x", false);
+  ]
+
+let bytestext bytes = String.concat "" (List.map (fun byte -> String.make 1 (Char.chr byte)) bytes)
+let hexlist numbers = String.concat " " (List.map (Printf.sprintf "%02X") numbers)
+
+(* The pattern that finds these units and no others: each by its number, and
+   a character past the BMP as itself, since the gate takes no half. *)
+let unitswant units =
+  let buf = Buffer.create 64 in
+  let rec write units =
+    match units with
+    | high :: low :: rest when 0xD800 <= high && high <= 0xDBFF ->
+      Buffer.add_utf_8_uchar buf (Uchar.of_int (0x10000 + ((high - 0xD800) * 0x400) + (low - 0xDC00)));
+      write rest
+    | unit :: rest ->
+      Buffer.add_string buf (Printf.sprintf "\\u%04x" unit);
+      write rest
+    | [] -> ()
+  in
+  write units;
+  "/^" ^ Buffer.contents buf ^ "$/"
+
+(* A matcher that tries again from each failure, or calls itself once a
+   unit, does not end on this text. One pass takes a few seconds. *)
+let longbound = 60.0
+
+let patternsuite () =
+  testcase "pattern" (fun () ->
+      let spec = loadspec (specfile "ext.json") in
+      let pack = (make_runner_spec spec (fibprovider 0.0)) "pattern" None in
+      let groups = match pack.spec with JMap entries -> List.map fst entries | _ -> [] in
+      patterncalls := 0;
+      List.iter (fun name -> pack.runset (pack.set name) None) groups;
+      let entries = patternentries spec in
+      if entries = 0 || !patterncalls <> entries then
+        raise (Failure (Printf.sprintf "omni: %d of %d pattern entries ran" !patterncalls entries)));
+
+  testcase "a want outside the subset fails its entry, with the gate's sentence" (fun () ->
+      let pack =
+        extrunner
+          (v1 "" {|{"in":-3,"err":"/index+?/"},{"in":5,"out":5,"match":{"out":"/5{,2}/"}},{"in":6,"out":8}|})
+      in
+      let lazy_ =
+        "omni: fib[0]: " ^ lazyat ^ "6: /index+?/\n"
+        ^ {|  entry:    {"err":"/index+?/","in":-3,"out":"__NULL__"}|}
+      in
+      let count =
+        "omni: fib[1]: " ^ nocountat ^ "1: /5{,2}/\n"
+        ^ {|  entry:    {"in":5,"match":{"out":"/5{,2}/"},"out":5}|}
+      in
+      same
+        ("omni: fib: 2 of 3 entries failed\n" ^ lazy_ ^ "\n" ^ count)
+        (omnimessage (fun () -> pack.runsetflags ~all:true (pack.set "g") default_flags (Some fibsub)));
+      same lazy_ (omnimessage (fun () -> pack.runset (pack.set "g") (Some fibsub))));
+
+  testcase "matchval raises on a pattern outside the subset" (fun () ->
+      same ("omni: " ^ lazyat ^ "2: /a+?/") (omnimessage (fun () -> matchval (Str "/a+?/") (Str "aa")));
+      same
+        ("omni: " ^ nocountat ^ "1: /a{,3}/")
+        (omnimessage (fun () -> matchval (Str "/a{,3}/") (Str "a{,3}"))));
+
+  testcase "equality and the form of a want come before the gate" (fun () ->
+      List.iter
+        (fun (want, text) ->
+          holds (String.escaped want ^ " on " ^ String.escaped text) (matchval (Str want) (Str text)))
+        [ ("/a+?/", "/a+?/"); ("a+?", "xA+?x"); ("/a\n+?/", "x/A\n+?/x"); ("/a\r+?/", "x/A\r+?/x");
+          ("/a\xe2\x80\xa8+?/", "x/A\xe2\x80\xa8+?/x"); ("/a\xe2\x80\xa9+?/", "x/A\xe2\x80\xa9+?/x");
+          ("//", "a//b") ]);
+
+  testcase "checkpattern answers with nothing or one sentence" (fun () ->
+      same "nothing" (said "a+");
+      same (lazyat ^ "2: /a+?/") (said "a+?");
+      same (outside ^ "an empty pattern at 0: //") (said ""));
+
+  testcase "regex_find answers no for a source outside the subset" (fun () ->
+      holds "a+ in caab" (regex_find "a+" "caab");
+      holds "a+ in cb" (not (regex_find "a+" "cb"));
+      holds "a+? in caab" (not (regex_find "a+?" "caab"));
+      holds "an empty source" (not (regex_find "" "")));
+
+  testcase "the gate holds at the edges of a count, a depth and a length" (fun () ->
+      let past = outside ^ "a count past 1000 at 1: " in
+      let heavy = outside ^ "counts that multiply past 1000 at 0: " in
+      let times count text = String.concat "" (List.init count (fun _ -> text)) in
+      let nest opening depth = times depth opening ^ "a" ^ times depth ")" in
+      let long = String.make 70000 'a' in
+      let pastint = Int64.to_string (Int64.succ (Int64.of_int max_int)) in
+      let taken source = (source, "nothing") in
+      let refused lead source = (source, lead ^ "/" ^ source ^ "/") in
+      List.iter
+        (fun (source, want) ->
+          let got = said source in
+          if want <> got then
+            raise
+              (Failure
+                 (Printf.sprintf "omni: %s gave %s"
+                    (String.sub source 0 (min 40 (String.length source)))
+                    (String.sub got 0 (min 120 (String.length got))))))
+        [ taken "a{0999}"; taken "a{1000}"; taken "a{0,1000}"; taken "a{1000,}"; refused past "a{1001}";
+          refused past "a{01000}"; refused past "a{1000,1001}"; refused past "a{4294967297}";
+          refused past ("a{" ^ string_of_int max_int ^ "}"); refused past ("a{" ^ pastint ^ "}");
+          refused past "a{9223372036854775807}"; refused past "a{9223372036854775808}";
+          refused past "a{18446744073709551617}"; refused past "a{99999999999999999999}";
+          refused (outside ^ "a count out of order at 1: ") "a{2,1}"; taken "((a{10}){10}){10}";
+          taken "(a{0}){1000}"; taken "(a{1000}){0}"; taken "(a?){1000}"; taken "(a{1000})*";
+          refused heavy "((a{10}){10}){11}"; refused heavy "(a{2}){501}"; taken (nest "(" 50);
+          taken (nest "(?:" 50); refused (outside ^ "groups nested past 50 at 50: ") (nest "(" 51);
+          refused (lazyat ^ "70001: ") (long ^ "+?"); taken (long ^ "b"); taken "\\xff"; taken "\\uffff";
+          taken "\\u0000"; taken "[\\x00-\\uffff]"; taken "\\ud7ff\\ue000" ];
+
+      let thousand = String.make 1000 'a' in
+      holds "a thousand of a" (matchval (Str "/^a{1000}$/") (Str thousand));
+      holds "one short of a thousand" (not (matchval (Str "/^a{1000}$/") (Str (String.make 999 'a'))));
+      holds "one past a thousand" (not (matchval (Str "/^a{1000}$/") (Str (thousand ^ "a"))));
+      holds "counts that multiply to a thousand" (matchval (Str "/^((a{10}){10}){10}$/") (Str thousand)));
+
+  testcase "a text of a million units is matched in one pass" (fun () ->
+      let text = Str ("a" ^ String.make 1000000 'x' ^ "b") in
+      let start = Sys.time () in
+      List.iter
+        (fun (want, found) -> holds (want ^ " on the long text") (matchval (Str want) text = found))
+        [ ("/^a.*b$/", true); ("/(a|x)*b/", true); ("/^[^b]*b$/", true); ("/^(ax*)+b$/", true);
+          ("/^a(x|y)*b$/", true); ("/\\d/", false); ("/^a[\\s\\S]*b$/", true); ("/^a.*c$/", false) ];
+      let took = Sys.time () -. start in
+      if longbound < took then
+        raise
+          (Failure (Printf.sprintf "omni: %.1f s of processor time, past the %.0f allowed" took longbound)));
+
+  testcase "a text that is no UTF-8 is read as units, one U+FFFD a run" (fun () ->
+      List.iter
+        (fun (bytes, units) ->
+          holds
+            (hexlist bytes ^ " is not read as " ^ hexlist units)
+            (matchval (Str (unitswant units)) (Str (bytestext bytes))))
+        utf8units;
+      List.iter
+        (fun (bytes, want, found) ->
+          holds (want ^ " on " ^ hexlist bytes) (matchval (Str want) (Str (bytestext bytes)) = found))
+        utf8wants);
+
+  testcase "jsonstr: the keys of a map built in code go by UTF-16 unit" (fun () ->
+      let keys =
+        [ "b"; "a"; "\xef\xbf\xae"; "\xf0\x9f\x98\x80"; "10"; "9"; "\xc3\xa9"; "e\xcc\x81"; "Z" ]
+      in
+      same
+        "{\"10\":5,\"9\":6,\"Z\":9,\"a\":2,\"b\":1,\"e\xcc\x81\":8,\"\xc3\xa9\":7,\"\xf0\x9f\x98\x80\":4,\"\xef\xbf\xae\":3}"
+        (jsonstr (JMap (List.mapi (fun index key -> (key, Num (float_of_int (index + 1)))) keys))))
 
 (* Live-object safety: a recursive value definition builds a cyclic [json],
    which no JSON spec can carry, so it is pinned here. A parent reaches a
@@ -749,6 +1007,7 @@ let () =
       pack.runset (pack.set "g") (Some fibsub));
 
   extsuite ();
+  patternsuite ();
   livesuite ();
 
   Printf.printf "\n%d passed, %d failed\n" !passcount !failcount;
