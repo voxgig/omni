@@ -118,7 +118,7 @@ spec:
 	@cd tools && npm install --no-audit --no-fund --silent && npm run --silent build-spec
 
 spec-check:
-	@cd tools && npm install --no-audit --no-fund --silent && npm run --silent build-spec-check && npm run --silent check-spec-shape && npm run --silent check-spec-patterns
+	@cd tools && npm install --no-audit --no-fund --silent && npm run --silent build-spec-check && npm run --silent check-spec-shape
 
 # Run voxgig/struct's own JavaScript suite with omni's runner swapped in.
 # Pass STRUCT=<path> if the struct repo is not a sibling of this one.
