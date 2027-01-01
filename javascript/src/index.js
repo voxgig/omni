@@ -33,6 +33,8 @@ const {
   resolvespec,
 } = require('./runner')
 
+const { checkpattern } = require('./pattern')
+
 const {
   clone,
   deepequal,
@@ -61,6 +63,7 @@ module.exports = {
   matchval,
   nullmodifier,
   resolvespec,
+  checkpattern,
   clone,
   deepequal,
   getpath,
