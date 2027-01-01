@@ -46,16 +46,20 @@ module Util =
     let (|JNum|_|) (value: obj) =
         match value with
         | :? double
-        | :? single
-        | :? decimal
         | :? int64
         | :? int
         | :? int16
         | :? sbyte
-        | :? uint64
         | :? uint32
         | :? uint16
         | :? byte -> Some(Convert.ToDouble(value, CultureInfo.InvariantCulture))
+        // By its own digits: 0.1f is 0.1, not 0.10000000149011612, and a
+        // conversion of the other two can miss the nearest double.
+        | :? single
+        | :? decimal
+        | :? uint64 ->
+            let digits = (value :?> IFormattable).ToString(null, CultureInfo.InvariantCulture)
+            Some(Double.Parse(digits, CultureInfo.InvariantCulture))
         | _ -> None
 
     /// A map (JSON object)?
