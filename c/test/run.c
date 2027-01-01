@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../src/omni.h"
@@ -101,6 +102,42 @@ static omni_result subject_undefliteral(omni_subject *self, omni_json **args, si
   return out;
 }
 
+/* The pattern pins reach omni_matchval and omni_checkpattern through these
+ * subjects, which count their calls so that the suite can tell a skipped
+ * entry. */
+static size_t PATTERNCALLS = 0;
+
+static omni_result subject_matchval(omni_subject *self, omni_json **args, size_t nargs) {
+  omni_result out = {NULL, NULL};
+
+  (void)self;
+  PATTERNCALLS++;
+
+  if (2 != nargs) {
+    out.err = "matchval: not a want and a value";
+    return out;
+  }
+  out.val = omni_bool(POOL, omni_matchval(POOL, args[0], args[1]));
+  return out;
+}
+
+static omni_result subject_checkpattern(omni_subject *self, omni_json **args, size_t nargs) {
+  omni_result out = {NULL, NULL};
+  const char *source = 1 == nargs ? omni_strval(args[0]) : NULL;
+  const char *said;
+
+  (void)self;
+  PATTERNCALLS++;
+
+  if (NULL == source) {
+    out.err = "checkpattern: not a source";
+    return out;
+  }
+  said = omni_checkpattern(POOL, source);
+  out.val = omni_str(POOL, NULL == said ? "" : said);
+  return out;
+}
+
 static omni_subject *makesubject(omni_result (*call)(omni_subject *, omni_json **, size_t),
                                  void *data) {
   omni_subject *subject = (omni_subject *)omni_pool_alloc(POOL, sizeof(omni_subject));
@@ -128,6 +165,12 @@ static omni_subject *provider_subject(omni_provider *self, const char *name) {
   }
   if (0 == strcmp(name, "fibctx")) {
     return makesubject(subject_fibctx, NULL);
+  }
+  if (0 == strcmp(name, "matchval")) {
+    return makesubject(subject_matchval, NULL);
+  }
+  if (0 == strcmp(name, "checkpattern")) {
+    return makesubject(subject_checkpattern, NULL);
   }
   return NULL;
 }
@@ -934,10 +977,9 @@ static const char *said(const char *a, const char *b, const char *c, const char 
   return text;
 }
 
-/* A pattern matches the same text whatever the process's locale. POSIX
- * matches by the locale: in Turkish the range a-z does not hold i, and in
- * any UTF-8 one it holds letters past ASCII. A character past ASCII is
- * matched as its bytes here, in every locale. */
+/* A pattern matches the same text whatever the process's locale: a range
+ * goes by UTF-16 unit, so a-z holds i in Turkish and no letter past ASCII,
+ * and a character past ASCII is its units, not its bytes. */
 static void patternlocale(void) {
   const char *label = "match: a pattern reads the same in any locale";
   static const struct {
@@ -954,9 +996,9 @@ static void patternlocale(void) {
       {"^\\d$", "\xD9\xA3", 0},
       {"^\\d$", "\xC2\xB2", 0},
       {"^\\S$", "\xC2\xA0", 0},
-      {"^.$", "\xC3\xA9", 0},
-      {"^..$", "\xC3\xA9", 1},
-      {"^[^a]$", "\xC3\xA9", 0},
+      {"^.$", "\xC3\xA9", 1},
+      {"^..$", "\xC3\xA9", 0},
+      {"^[^a]$", "\xC3\xA9", 1},
   };
   const char *want = getenv("OMNI_DECIMAL_POINT");
   const char *bad = NULL;
@@ -1214,6 +1256,414 @@ static void extexpect(const char *label, const char *spectext, omni_flags flags,
   report(label, 0, NULL);
 }
 
+/* ---- the pattern subset ------------------------------------------- */
+
+#define OUTSIDE "pattern outside the subset: "
+#define LAZY "a lazy quantifier (the greedy one matches the same texts)"
+#define NOCOUNT "a { that opens no count (write \\{)"
+
+static char *pooled(const char *a, const char *b, const char *c, const char *d) {
+  size_t size = strlen(a) + strlen(b) + strlen(c) + strlen(d) + 1;
+  char *out = (char *)omni_pool_alloc(POOL, size);
+  snprintf(out, size, "%s%s%s%s", a, b, c, d);
+  return out;
+}
+
+static char *repeated(const char *part, size_t times, const char *tail) {
+  size_t partlen = strlen(part);
+  char *out = (char *)omni_pool_alloc(POOL, partlen * times + strlen(tail) + 1);
+  size_t turn;
+
+  for (turn = 0; turn < times; turn++) {
+    memcpy(out + partlen * turn, part, partlen);
+  }
+  strcpy(out + partlen * times, tail);
+  return out;
+}
+
+static int found(const char *want, const char *text) {
+  return omni_matchval(POOL, omni_str(POOL, want), omni_str(POOL, text));
+}
+
+/* NULL when the gate answers as wanted: `want` is its sentence, or NULL for
+ * a source inside the subset. Otherwise what it answered instead. */
+static const char *gatesays(const char *source, const char *want) {
+  const char *got = omni_checkpattern(POOL, source);
+
+  if (NULL == want ? NULL == got : (NULL != got && 0 == strcmp(got, want))) {
+    return NULL;
+  }
+  return pooled("omni: the gate said of ", source, ": ", NULL == got ? "nothing" : got);
+}
+
+static size_t patternentries(const omni_json *val) {
+  size_t count = 0;
+  size_t index;
+
+  if (omni_ismap(val)) {
+    const char *fn = omni_strval(omni_map_get(val, "fn"));
+    count += NULL != fn && (0 == strcmp(fn, "matchval") || 0 == strcmp(fn, "checkpattern"));
+    for (index = 0; index < val->maplen; index++) {
+      count += patternentries(val->vals[index]);
+    }
+  } else if (omni_islist(val)) {
+    for (index = 0; index < val->listlen; index++) {
+      count += patternentries(val->list[index]);
+    }
+  }
+
+  return count;
+}
+
+/* Every group of the section, as the spec names them, with no default subject. */
+static void patternsection(omni_runner *runner, const char *path) {
+  const char *label = "ext pattern";
+  char *err = NULL;
+  omni_runpack *pack;
+  omni_json *groups;
+  size_t entries;
+  size_t index;
+
+  if (!wanted(label)) {
+    return;
+  }
+
+  pack = omni_runner_run(runner, "pattern", NULL, &err);
+  groups = NULL == pack ? NULL : omni_spec(pack);
+  if (!omni_ismap(groups)) {
+    report(label, 1, NULL == err ? "omni: the pattern section is no map" : err);
+    return;
+  }
+
+  PATTERNCALLS = 0;
+  for (index = 0; index < groups->maplen; index++) {
+    if (0 != omni_runsetflags(pack, groups->vals[index], omni_flags_default(), NULL, &err)) {
+      report(label, 1, pooled("group ", groups->keys[index], ": ", NULL == err ? "" : err));
+      return;
+    }
+  }
+
+  entries = patternentries(omni_loadspec(POOL, path, &err));
+  if (0 == entries || entries != PATTERNCALLS) {
+    char counts[96];
+    snprintf(counts, sizeof(counts), "omni: %lu pattern entries, %lu subject calls",
+             (unsigned long)entries, (unsigned long)PATTERNCALLS);
+    report(label, 1, pooled(counts, "", "", ""));
+    return;
+  }
+  report(label, 0, NULL);
+}
+
+static void patternrefusal(void) {
+  const char *nolabel = "pattern: matchval answers no for a pattern outside the subset";
+  const char *formlabel = "pattern: equality and the form of a want come before the gate";
+  const char *gatelabel = "pattern: checkpattern answers with nothing or one sentence";
+  const char *bad = NULL;
+
+  if (wanted(nolabel)) {
+    bad = NULL;
+    if (found("/a+?/", "aa")) {
+      bad = "omni: /a+?/ was found in aa";
+    } else if (found("/a{,3}/", "a{,3}")) {
+      bad = "omni: /a{,3}/ was found in a{,3}";
+    } else if (omni_regex_find("a+?", "aa") || omni_regex_find("a{,3}", "a{,3}")) {
+      bad = "omni: omni_regex_find found a source outside the subset";
+    }
+    if (NULL == bad) {
+      bad = gatesays("a+?", OUTSIDE LAZY " at 2: /a+?/");
+    }
+    if (NULL == bad) {
+      bad = gatesays("a{,3}", OUTSIDE NOCOUNT " at 1: /a{,3}/");
+    }
+    report(nolabel, NULL != bad, bad);
+  }
+
+  if (wanted(formlabel)) {
+    bad = NULL;
+    if (!found("/a+?/", "/a+?/")) {
+      bad = "omni: a want equal to the value must be found";
+    } else if (!found("a+?", "xA+?x")) {
+      bad = "omni: a want with no slashes is a text";
+    } else if (!found("/a\n+?/", "x/A\n+?/x")) {
+      bad = "omni: a want with a line feed between its slashes is a text";
+    } else if (!found("/a\r+?/", "x/A\r+?/x")) {
+      bad = "omni: a want with a carriage return between its slashes is a text";
+    } else if (!found("/a\xE2\x80\xA8+?/", "x/A\xE2\x80\xA8+?/x")) {
+      bad = "omni: a want with U+2028 between its slashes is a text";
+    } else if (!found("/a\xE2\x80\xA9+?/", "x/A\xE2\x80\xA9+?/x")) {
+      bad = "omni: a want with U+2029 between its slashes is a text";
+    } else if (!found("//", "a//b")) {
+      bad = "omni: two slashes are a text";
+    }
+    report(formlabel, NULL != bad, bad);
+  }
+
+  if (wanted(gatelabel)) {
+    bad = gatesays("a+", NULL);
+    if (NULL == bad) {
+      bad = gatesays("", OUTSIDE "an empty pattern at 0: //");
+    }
+    if (NULL == bad && !omni_regex_find("a+", "caab")) {
+      bad = "omni: a+ was not found in caab";
+    }
+    report(gatelabel, NULL != bad, bad);
+  }
+}
+
+/* The runner fails such an entry with the sentence as its reason, and no
+ * line of what was expected. */
+static void patternentryfails(omni_subject *fibsubject) {
+  const char *label =
+      "an entry whose want is a pattern outside the subset fails with the gate's sentence";
+  const char *spectext = "{\"OMNI\":{\"version\":1},\"fib\":{\"g\":{\"set\":["
+                         "{\"in\":-3,\"err\":\"/index+?/\"},"
+                         "{\"in\":5,\"out\":5,\"match\":{\"out\":\"/5{,2}/\"}},"
+                         "{\"in\":6,\"out\":8}]}}}";
+  const char *lazy = "omni: fib[0]: " OUTSIDE LAZY " at 6: /index+?/\n"
+                     "  entry:    {\"err\":\"/index+?/\",\"in\":-3,\"out\":\"__NULL__\"}";
+  const char *count = "omni: fib[1]: " OUTSIDE NOCOUNT " at 1: /5{,2}/\n"
+                      "  entry:    {\"in\":5,\"match\":{\"out\":\"/5{,2}/\"},\"out\":5}";
+  omni_flags flags = omni_flags_default();
+  char *err = NULL;
+
+  if (!wanted(label)) {
+    return;
+  }
+
+  flags.all = 1;
+  if (0 == extrun(fibprovider(0), spectext, flags, fibsubject, &err) || NULL == err) {
+    report(label, 1, "omni: expected a failure, got none");
+    return;
+  }
+  if (0 != strcmp(err, pooled("omni: fib: 2 of 3 entries failed\n", lazy, "\n", count))) {
+    report(label, 1, err);
+    return;
+  }
+
+  err = NULL;
+  if (0 == extrun(fibprovider(0), spectext, omni_flags_default(), fibsubject, &err) ||
+      NULL == err) {
+    report(label, 1, "omni: expected a failure, got none");
+    return;
+  }
+  report(label, 0 != strcmp(err, lazy), err);
+}
+
+/* Each text is its bytes, and each want says what units it is read as: an
+ * ill-formed run is one U+FFFD, and the byte that ended it is read again. */
+static void patternbytes(void) {
+  const char *label = "pattern: a text held as bytes is read as UTF-16 units";
+  static const struct {
+    const char *text;
+    const char *want;
+    int found;
+  } rows[] = {
+      {"\x41", "/^\\u0041$/", 1},
+      {"\x7F", "/^\\u007f$/", 1},
+      {"\xC2\x80", "/^\\u0080$/", 1},
+      {"\xC3\xA9", "/^\\u00e9$/", 1},
+      {"\xDF\xBF", "/^\\u07ff$/", 1},
+      {"\xE0\xA0\x80", "/^\\u0800$/", 1},
+      {"\xE4\xB8\xAD", "/^\\u4e2d$/", 1},
+      {"\xED\x9F\xBF", "/^\\ud7ff$/", 1},
+      {"\xEE\x80\x80", "/^\\ue000$/", 1},
+      {"\xEF\xBF\xBD", "/^\\ufffd$/", 1},
+      {"\xEF\xBF\xBF", "/^\\uffff$/", 1},
+      {"\xF0\x90\x80\x80", "/^\xF0\x90\x80\x80$/", 1},
+      {"\xF0\x9F\x98\x80", "/^\xF0\x9F\x98\x80$/", 1},
+      {"\xF4\x8F\xBF\xBF", "/^\xF4\x8F\xBF\xBF$/", 1},
+      {"\xEF\xBB\xBF\x41", "/^\\ufeff\\u0041$/", 1},
+      {"\x80", "/^\\ufffd$/", 1},
+      {"\xBF", "/^\\ufffd$/", 1},
+      {"\xC3", "/^\\ufffd$/", 1},
+      {"\xC3\x41", "/^\\ufffd\\u0041$/", 1},
+      {"\xE2\x82", "/^\\ufffd$/", 1},
+      {"\xE2\x82\x41", "/^\\ufffd\\u0041$/", 1},
+      {"\xF0\x9F\x98", "/^\\ufffd$/", 1},
+      {"\xF0\x9F\x41", "/^\\ufffd\\u0041$/", 1},
+      {"\xC0\x80", "/^\\ufffd\\ufffd$/", 1},
+      {"\xC1\xBF", "/^\\ufffd\\ufffd$/", 1},
+      {"\xE0\x80\x80", "/^\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xE0\x9F\xBF", "/^\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xF0\x80\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xF0\x8F\xBF\xBF", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xED\xA0\x80", "/^\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xED\xBF\xBF", "/^\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xED\xA0\xBD\xED\xB8\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xF4\x90\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xF5\x80\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xF8\x88\x80\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd$/", 1},
+      {"\xFE", "/^\\ufffd$/", 1},
+      {"\xFF", "/^\\ufffd$/", 1},
+      {"\x41\xFF\x42", "/^\\u0041\\ufffd\\u0042$/", 1},
+      {"\x61\xF1\x80\x80\xE1\x80\xC2\x62\x80\x63\x80\xBF\x64",
+       "/^\\u0061\\ufffd\\ufffd\\ufffd\\u0062\\ufffd\\u0063\\ufffd\\ufffd\\u0064$/", 1},
+      {"\xC3", "/^\\u00c3$/", 0},
+      {"\xC3", "/^$/", 0},
+      {"\xC3", "/^\\ufffd\\ufffd$/", 0},
+      {"\xE2\x82", "/^\\ufffd\\ufffd$/", 0},
+      {"\xF0\x9F\x98", "/^\\ufffd\\ufffd\\ufffd$/", 0},
+      {"\xED\xA0\x80", "/^\\ufffd$/", 0},
+      {"\xED\xA0\x80", "/^.$/", 0},
+      {"\xF0\x9F\x98\x80", "/^.$/", 0},
+      {"\xEF\xBB\xBF\x41", "/^A$/", 0},
+      {"\x41\xFF\x42", "/^AB$/", 0},
+      {"\x41\xFF\x42", "b", 1},
+      {"\xC3", "a", 0},
+      {"\xF0\x9F\x98", "x", 0},
+  };
+  const char *bad = NULL;
+  size_t index;
+
+  if (!wanted(label)) {
+    return;
+  }
+
+  for (index = 0; NULL == bad && index < sizeof(rows) / sizeof(rows[0]); index++) {
+    if (rows[index].found != found(rows[index].want, rows[index].text)) {
+      bad = pooled("omni: ", rows[index].want,
+                   rows[index].found ? " must match " : " must not match ",
+                   omni_jsonstr(POOL, omni_str(POOL, rows[index].text)));
+    }
+  }
+
+  report(label, NULL != bad, bad);
+}
+
+/* A matcher that recurses on the text, or tries each way in turn, does not
+ * end here: the text is read once, whatever the pattern. */
+static void patternlongtext(void) {
+  const char *label = "pattern: a long text is read in one pass";
+  static const struct {
+    const char *want;
+    int found;
+  } rows[] = {
+      {"/^a.*b$/", 1},     {"/(a|x)*b/", 1}, {"/^[^b]*b$/", 1},     {"/^(ax*)+b$/", 1},
+      {"/^a(x|y)*b$/", 1}, {"/\\d/", 0},     {"/^a[\\s\\S]*b$/", 1}, {"/^a.*c$/", 0},
+  };
+  const double bound = 30.0;
+  const char *bad = NULL;
+  omni_json *text;
+  clock_t started;
+  double took;
+  size_t index;
+
+  if (!wanted(label)) {
+    return;
+  }
+
+  text = omni_str(POOL, pooled("a", repeated("x", 1000000, "b"), "", ""));
+  started = clock();
+  for (index = 0; NULL == bad && index < sizeof(rows) / sizeof(rows[0]); index++) {
+    if (rows[index].found != omni_matchval(POOL, omni_str(POOL, rows[index].want), text)) {
+      bad = pooled("omni: ", rows[index].want,
+                   rows[index].found ? " must match" : " must not match", " the long text");
+    }
+  }
+  took = (double)(clock() - started) / CLOCKS_PER_SEC;
+
+  if (NULL == bad && bound < took) {
+    bad = "omni: the long text took longer than its bound";
+  }
+  report(label, NULL != bad, bad);
+}
+
+static void patternedges(void) {
+  const char *label = "pattern: a count and a nesting are held at their bounds whatever the digits";
+  static const char *const taken[] = {
+      "a{0999}",      "a{1000}",      "a{0,1000}",  "a{1000,}",   "((a{10}){10}){10}",
+      "(a{0}){1000}", "(a{1000}){0}", "(a?){1000}", "(a{1000})*", "\\xff",
+      "\\uffff",      "\\u0000",      "[\\x00-\\uffff]", "\\ud7ff\\ue000",
+  };
+  static const struct {
+    const char *source;
+    const char *what;
+  } refused[] = {
+      {"a{1001}", "a count past 1000 at 1"},
+      {"a{01000}", "a count past 1000 at 1"},
+      {"a{1000,1001}", "a count past 1000 at 1"},
+      {"a{4294967297}", "a count past 1000 at 1"},
+      {"a{18446744073709551617}", "a count past 1000 at 1"},
+      {"a{99999999999999999999}", "a count past 1000 at 1"},
+      {"a{2,1}", "a count out of order at 1"},
+      {"((a{10}){10}){11}", "counts that multiply past 1000 at 0"},
+      {"(a{2}){501}", "counts that multiply past 1000 at 0"},
+  };
+  const char *bad = NULL;
+  char *deep;
+  char *many;
+  char *text;
+  size_t index;
+
+  if (!wanted(label)) {
+    return;
+  }
+
+  deep = pooled(repeated("(", 51, "a"), repeated(")", 51, ""), "", "");
+  many = repeated("a", 70000, "+?");
+  text = pooled("a", repeated("x", 1000, "b"), "", "");
+
+  for (index = 0; NULL == bad && index < sizeof(taken) / sizeof(taken[0]); index++) {
+    bad = gatesays(taken[index], NULL);
+  }
+  for (index = 0; NULL == bad && index < sizeof(refused) / sizeof(refused[0]); index++) {
+    const char *source = refused[index].source;
+    bad = gatesays(source, pooled(OUTSIDE, refused[index].what, ": /", pooled(source, "/", "", "")));
+  }
+
+  if (NULL == bad) {
+    bad = gatesays(pooled(repeated("(", 50, "a"), repeated(")", 50, ""), "", ""), NULL);
+  }
+  if (NULL == bad) {
+    bad = gatesays(pooled(repeated("(?:", 50, "a"), repeated(")", 50, ""), "", ""), NULL);
+  }
+  if (NULL == bad) {
+    bad = gatesays(deep, pooled(OUTSIDE "groups nested past 50 at 50: /", deep, "/", ""));
+  }
+  if (NULL == bad) {
+    bad = gatesays(repeated("a", 70000, "b"), NULL);
+  }
+  if (NULL == bad) {
+    bad = gatesays(many, pooled(OUTSIDE LAZY " at 70001: /", many, "/", ""));
+  }
+
+  if (NULL == bad && !found("/^a[^b]{1000}b$/", text)) {
+    bad = "omni: /^a[^b]{1000}b$/ must match a, a thousand x, b";
+  }
+  if (NULL == bad && found("/^a[^b]{999}b$/", text)) {
+    bad = "omni: /^a[^b]{999}b$/ must not match a, a thousand x, b";
+  }
+  if (NULL == bad && !found("/^(?:ax*)+b$/", text)) {
+    bad = "omni: /^(?:ax*)+b$/ must match a, a thousand x, b";
+  }
+
+  report(label, NULL != bad, bad);
+}
+
+/* A map built here, since the corpus reaches the reader with its keys
+ * already in order. */
+static void keyorder(void) {
+  const char *label = "jsonstr: the keys of a map are written in the order of their code units";
+  static const char *const keys[] = {
+      "b", "a", "\xEF\xBF\xAE", "\xF0\x9F\x98\x80", "10", "9", "\xC3\xA9", "e\xCC\x81", "Z",
+  };
+  const char *want = "{\"10\":1,\"9\":1,\"Z\":1,\"a\":1,\"b\":1,\"e\xCC\x81\":1,\"\xC3\xA9\":1,"
+                     "\"\xF0\x9F\x98\x80\":1,\"\xEF\xBF\xAE\":1}";
+  omni_json *map = omni_map(POOL);
+  char *got;
+  size_t index;
+
+  if (!wanted(label)) {
+    return;
+  }
+
+  for (index = 0; index < sizeof(keys) / sizeof(keys[0]); index++) {
+    omni_map_set(map, keys[index], omni_num(POOL, 1));
+  }
+  got = omni_jsonstr(POOL, map);
+  report(label, 0 != strcmp(got, want), got);
+}
+
 static omni_subject *fibxsubject(omni_provider *self, const char *name) {
   (void)self;
   return 0 == strcmp(name, "fibx") ? makesubject(subject_fib, NULL) : NULL;
@@ -1305,6 +1755,7 @@ static void extsuite(void) {
   rungroup(pack, "ctxargs", shifted, omni_flags_default());
   rungroup(pack, "fn", fibsubject, omni_flags_default());
   rungroup(pack, "wait", fibsubject, omni_flags_default());
+  patternsection(runner, path);
 
   extexpect("a waiting entry that passes fails the set",
             "{\"OMNI\":{\"version\":1,\"requires\":[\"wait\"]},\"fib\":{\"g\":{\"set\":["
@@ -1363,6 +1814,13 @@ static void extsuite(void) {
             "{\"in\":5,\"out\":6},{\"in\":6,\"out\":8},{\"in\":7,\"out\":14}]}}}",
             flags, fibsubject, "omni: fib: 2 of 3 entries failed\nomni: fib[0]: result mismatch",
             "fib[2]: result mismatch");
+
+  patternentryfails(fibsubject);
+  patternrefusal();
+  patternbytes();
+  patternlongtext();
+  patternedges();
+  keyorder();
 }
 
 /* ---- live-object safety ------------------------------------------- */

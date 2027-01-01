@@ -476,8 +476,38 @@ static int omni_strcasefind(const char *haystack, const char *needle) {
   return 0;
 }
 
-int omni_matchval(omni_pool *pool, const omni_json *check, const omni_json *base) {
+/* Is the want a pattern: a slash at both ends, and between them at least one
+ * unit and no line end? Each of those is the same bytes wherever it stands
+ * in a text, so the bytes answer for the units. */
+static int omni_ispattern(const char *want, size_t wantlen) {
+  size_t at;
+
+  if (3 > wantlen || '/' != want[0] || '/' != want[wantlen - 1]) {
+    return 0;
+  }
+
+  for (at = 1; at + 1 < wantlen; at++) {
+    unsigned char ch = (unsigned char)want[at];
+    if ('\n' == ch || '\r' == ch) {
+      return 0;
+    }
+    /* U+2028 and U+2029 */
+    if (0xe2 == ch && 0x80 == (unsigned char)want[at + 1] &&
+        (0xa8 == (unsigned char)want[at + 2] || 0xa9 == (unsigned char)want[at + 2])) {
+      return 0;
+    }
+  }
+
+  return 1;
+}
+
+/* Whether the want is found in the value. For a pattern outside the subset
+ * the answer is no, and *said is the gate's sentence. */
+static int omni_matchleaf(omni_pool *pool, const omni_json *check, const omni_json *base,
+                          const char **said) {
   const char *want;
+
+  *said = NULL;
 
   if (omni_deepequal(check, base)) {
     return 1;
@@ -506,16 +536,37 @@ int omni_matchval(omni_pool *pool, const omni_json *check, const omni_json *base
       return NULL != bstr && '\0' == bstr[0];
     }
 
-    if (2 < wantlen && '/' == want[0] && '/' == want[wantlen - 1]) {
-      char *pattern = omni_pool_strdup(pool, want + 1);
-      pattern[wantlen - 2] = '\0';
-      return omni_regex_find(pattern, basestr);
+    if (omni_ispattern(want, wantlen)) {
+      char *source = omni_pool_strdup(pool, want + 1);
+      source[wantlen - 2] = '\0';
+      *said = omni_checkpattern(pool, source);
+      return NULL == *said && omni_regex_find(source, basestr);
     }
 
     return omni_strcasefind(basestr, want);
   }
 
   return 0;
+}
+
+int omni_matchval(omni_pool *pool, const omni_json *check, const omni_json *base) {
+  const char *said;
+  return omni_matchleaf(pool, check, base, &said);
+}
+
+/* The runner's own use of a want: 1 found, 0 not found, and -1 with *errout
+ * set when the want is a pattern the gate refuses, which fails the entry. */
+static int omni_found(omni_pool *pool, omni_flags flags, size_t index, const omni_json *entry,
+                      const omni_json *check, const omni_json *base, char **errout) {
+  const char *said;
+  int found = omni_matchleaf(pool, check, base, &said);
+
+  if (NULL != said) {
+    *errout = omni_fail(pool, flags, index, entry, said, NULL, NULL);
+    return -1;
+  }
+
+  return found;
 }
 
 typedef struct {
@@ -625,8 +676,14 @@ static int omni_matchwalk(omni_matchctx *ctx, const omni_json *check, char **pat
       return 1;
     }
 
-    if (omni_matchval(ctx->pool, check, baseval)) {
-      return 0;
+    switch (omni_found(ctx->pool, ctx->flags, ctx->index, ctx->entry, check, baseval,
+                       ctx->errout)) {
+      case 1:
+        return 0;
+      case -1:
+        return 1;
+      default:
+        break;
     }
 
     *ctx->errout = omni_fail(
@@ -718,8 +775,12 @@ static int omni_handleerror(omni_pool *pool, omni_flags flags, size_t index, omn
   if (!omni_isnone(entryerr)) {
     int istrue = (NULL != entryerr && OMNI_BOOL == entryerr->type && entryerr->boolval);
     omni_json *msgval = omni_str(pool, message);
+    int found = istrue ? 1 : omni_found(pool, flags, index, entry, entryerr, msgval, errout);
 
-    if (istrue || omni_matchval(pool, entryerr, msgval)) {
+    if (0 > found) {
+      return 1;
+    }
+    if (found) {
       check = omni_map_get(entry, "match");
       if (!omni_isnone(check)) {
         omni_json *base = omni_map(pool);
