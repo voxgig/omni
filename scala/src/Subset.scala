@@ -1,9 +1,7 @@
 // The pattern subset: the gate that says which sources a /pattern/ want may
-// hold, and the translator that writes one for java.util.regex.
-//
-// The gate gives the sentences of the canonical TypeScript implementation
-// (typescript/src/Pattern.ts). A source and a text are read by UTF-16 unit,
-// as a RegExp with no flag reads them.
+// hold, and the translator that writes one for java.util.regex. The gate is
+// that of the canonical (typescript/src/Pattern.ts), sentence for sentence.
+// A source and a text are read by UTF-16 unit, as a RegExp with no flag does.
 
 package voxgig.omni
 
@@ -259,7 +257,7 @@ private[omni] object Subset:
 
     private def scanned(ch: Char): Boolean = scan < src.length && ch == src.charAt(scan)
 
-    // A count is {m}, {m,} or {m,n}, digits only: its two bounds.
+    // A count is {m}, {m,} or {m,n}, digits only: its least and its most.
     private def readcount(): (Int, Option[Int]) =
       val start = pos
       scan = pos + 1
@@ -320,7 +318,7 @@ private[omni] object Subset:
       else
         pos += 1
         if ishigh(src.charAt(start).toInt) then
-          // Its two units, in order. A quantifier here would repeat the second alone.
+          // Both of its units, in order. A quantifier here would repeat the second alone.
           pos += 1
           if at('*') || at('+') || at('?') || at('{') then
             throw Refusal("a quantifier on a character past the BMP (group it)", pos)

@@ -1,9 +1,7 @@
 // The pattern subset: the gate that says which sources a /pattern/ want may
-// hold, and the translator that writes one for java.util.regex.
-//
-// The gate gives the sentences of the canonical TypeScript implementation
-// (typescript/src/Pattern.ts). A source and a text are read by UTF-16 unit,
-// as a RegExp with no flag reads them.
+// hold, and the translator that writes one for java.util.regex. The gate is
+// that of the canonical (typescript/src/Pattern.ts), sentence for sentence.
+// A source and a text are read by UTF-16 unit, as a RegExp with no flag does.
 
 package com.voxgig.omni;
 
@@ -297,7 +295,7 @@ final class Subset {
       return inclass && isnegated(name) ? complement(ranges) : ranges;
     }
 
-    // One member of a class: its unit, or -1 with its ranges in `set`.
+    // One member of a class: its unit, or -1 for a set, whose ranges `set` then holds.
     private int member(int open) {
       int at = pos;
       if (src.length() <= pos) {
@@ -408,7 +406,7 @@ final class Subset {
       return scan < src.length() && ch == src.charAt(scan);
     }
 
-    // A count is {m}, {m,} or {m,n}, digits only: its two bounds.
+    // A count is {m}, {m,} or {m,n}, digits only: its least and its most.
     private int[] readcount() {
       int at = pos;
       scan = pos + 1;
@@ -512,7 +510,7 @@ final class Subset {
       }
       pos++;
       if (ishigh(src.charAt(at))) {
-        // Its two units, in order. A quantifier here would repeat the second alone.
+        // Both of its units, in order. A quantifier here would repeat the second alone.
         pos++;
         if (is('*') || is('+') || is('?') || is('{')) {
           throw new Refusal("a quantifier on a character past the BMP (group it)", pos);
