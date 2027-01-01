@@ -5,10 +5,10 @@ Port of the canonical TypeScript implementation
 """
 
 import json
-import re
 from functools import partial
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Union
 
+from .pattern import checkpattern, search
 from .util import (
     ABSENT,
     EXISTSMARK,
@@ -412,7 +412,7 @@ def handleerror(
     entryerr = entry.get('err')
 
     if entryerr is not None:
-        if entryerr is True or matchval(entryerr, errmessage(err)):
+        if entryerr is True or found(flags, index, entry, entryerr, errmessage(err)):
             if entry.get('match') is not None:
                 match(
                     flags,
@@ -497,7 +497,7 @@ def match(flags: dict, index: int, entry: dict, check: Any, base: Any) -> None:
                 raise fail(flags, index, entry, 'match failed at ' + at(path),
                            stringify(val), 'absent')
 
-            if not matchval(val, baseval):
+            if not found(flags, index, entry, val, baseval):
                 raise fail(flags, index, entry, 'match failed at ' + at(path),
                            stringify(val), stringify(baseval))
 
@@ -506,48 +506,37 @@ def match(flags: dict, index: int, entry: dict, check: Any, base: Any) -> None:
     walk(clone(check), apply)
 
 
-# The canonical's \d and \w are ASCII, and its \b is where a \w meets none.
-ASCIISETS = {
-    'd': '0-9',
-    'D': r'\x00-\x2f\x3a-\U0010ffff',
-    'w': 'A-Za-z0-9_',
-    'W': r'\x00-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\U0010ffff',
-}
-
-
-def asciiclasses(source: str) -> str:
-    """Spell a pattern's digit, word and boundary escapes as the canonical reads them."""
-    out = []
-    inclass = False
-    at = 0
-    while at < len(source):
-        ch = source[at]
-        nxt = source[at + 1:at + 2]
-        at += 1
-        if '\\' == ch and '' != nxt:
-            at += 1
-            if nxt in ASCIISETS:
-                out.append(ASCIISETS[nxt] if inclass else '[' + ASCIISETS[nxt] + ']')
-            elif nxt in ('b', 'B') and not inclass:
-                out.append('(?a:\\' + nxt + ')')
-            else:
-                out.append(ch + nxt)
-        elif inclass:
-            inclass = ']' != ch
-            out.append(ch)
-        elif '[' == ch:
-            inclass = True
-            # A caret opens a class with it, and a bracket right after is a member.
-            opening = re.match(r'\^?\]?', source[at:]).group()
-            out.append(ch + opening)
-            at += len(opening)
-        else:
-            out.append(ch)
-    return ''.join(out)
-
-
 def matchval(check: Any, base: Any) -> bool:
     """Match one leaf: /regex/ or case-insensitive substring for strings."""
+    verdict = matchleaf(check, base)
+    if isinstance(verdict, str):
+        raise OmniError('omni: ' + verdict)
+    return verdict
+
+
+def found(flags: dict, index: int, entry: Any, check: Any, base: Any) -> bool:
+    """The runner's own use of a want: a pattern the gate refuses fails the entry."""
+    verdict = matchleaf(check, base)
+    if isinstance(verdict, str):
+        raise fail(flags, index, entry, verdict)
+    return verdict
+
+
+def sourceof(want: str) -> Optional[str]:
+    """The source of a want that is a pattern: it stands in slashes, with at
+    least one unit between them and no line end among them."""
+    if len(want) < 3 or '/' != want[0] or '/' != want[-1]:
+        return None
+    source = want[1:-1]
+    for lineend in ('\n', '\r', '\u2028', '\u2029'):
+        if lineend in source:
+            return None
+    return source
+
+
+def matchleaf(check: Any, base: Any) -> Union[bool, str]:
+    """Whether the want is found in the value, or the gate's sentence for a
+    pattern outside the subset."""
     if check is base:
         return True
 
@@ -569,12 +558,9 @@ def matchval(check: Any, base: Any) -> bool:
 
         basestr = stringify(base)
 
-        rem = re.match(r'^/(.+)/$', want, re.DOTALL)
-        if rem:
-            # A pattern that re refuses is refused as it stands: spelled out, a
-            # class escape beside a hyphen would be a range.
-            re.compile(rem.group(1))
-            return re.search(asciiclasses(rem.group(1)), basestr) is not None
+        source = sourceof(want)
+        if source is not None:
+            return search(source, basestr)
 
         return want.lower() in basestr.lower()
 
@@ -733,6 +719,7 @@ __all__ = [
     'SPECVERSION',
     'UNDEFMARK',
     'OmniError',
+    'checkpattern',
     'errify',
     'fixjson',
     'loadspec',
