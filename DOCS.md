@@ -1,6 +1,6 @@
 # omni - the guide
 
-omni runs one JSON test spec against a library in any of twenty-four
+omni runs one JSON test spec against a library in any of twenty-five
 languages.
 This document defines the spec format, the runner semantics, and the API
 each port exposes. For a quick overview see [`README.md`](README.md).
@@ -419,8 +419,8 @@ supply `name` and `message` too if the spec asserts on them.
 
 What the hook receives is the most the port has at that point, and the
 ports divide in two. TypeScript, JavaScript, Python, Ruby, PHP, Perl, Go,
-Java, C#, Kotlin, Scala, Clojure, Swift, Dart, Elixir, and boru hand over
-the **raised error**. Rust, C, C++, Zig, OCaml, Haskell, and Lean report a
+Java, C#, F#, Kotlin, Scala, Clojure, Swift, Dart, Elixir, and boru hand
+over the **raised error**. Rust, C, C++, Zig, OCaml, Haskell, and Lean report a
 subject failure as a message string and have nothing else to hand over,
 so those receive the **message**. Lua sits with the first group. The
 distinction is a property of each language's failure channel, not a
@@ -621,6 +621,17 @@ R.RunSetFlags(R.Set("nulls"), Flags.NoNull(), FIBINFO);
 
 Failures throw `OmniError`; a subject is `object Subject(params object[])`.
 
+### F#
+
+```fsharp
+let R = (Runner.makeRunner specpath provider).Run "fib"
+R.RunSet(R.Set "basic", FIB)
+R.RunSetFlags(R.Set "nulls", Flags.NoNull, FIBINFO)
+```
+
+Failures raise `OmniError`; a subject is `obj[] -> obj`. A provider is a
+record, `{ Provider.Empty with Subject = ... }`.
+
 ### Kotlin
 
 ```kotlin
@@ -812,7 +823,7 @@ writes `require('@voxgig/omni-js/compat/struct')` (or, from TypeScript,
 `require('@voxgig/omni/compat/struct')`) and needs no checkout at all.
 The existing consumers all still resolve a checkout; moving any of them
 over is a separate change, port by port. See
-[8.3](#83-porting-the-rest) for the other twenty-two.
+[8.3](#83-porting-the-rest) for the other twenty-three.
 
 The shim wraps struct's SDK as an omni provider, and forwards `utility()`
 and `tester()`, so test code that reaches through the returned `client`
@@ -893,7 +904,7 @@ For each struct port:
    `Package.swift` at `/` - making this polyglot repository read as "a Swift
    package" to every consumer of every other language. SwiftPM also rejects a
    prefixed tag, accepting only `1.2.3` or `v1.2.3`, which would collide with
-   the scheme Go mandates. The remaining sixteen ports have no published
+   the scheme Go mandates. The remaining seventeen ports have no published
    artifact of any kind; the checkout is their only route.
 
    **A Go tag is a one-way door.** proxy.golang.org and sum.golang.org cache
@@ -928,9 +939,9 @@ deliberate, documented limitation, not a bug to be fixed by diverging.
 | Perl | Scalars are untyped: the string `"5"` and the number `5` are indistinguishable. Booleans come from `JSON::PP`. |
 | C | Failures are messages, not an error type - there is no `OmniError`. Regex is POSIX ERE; `\d`, `\w` and `\s` are translated, but lookaround and lazy quantifiers are not available. A pattern is matched in the `C` locale whatever the process has set, and a character past ASCII as its bytes: `.` and a negated class take one byte of it. A string is NUL-terminated, so a `\u0000` escape is a parse error rather than a character the value model would drop. |
 | Go | Map key order is not preserved (`encoding/json`). Order is never significant for equality. |
-| C, C++, Rust, Zig, Lua, OCaml, Haskell, Elixir, Swift, Lean | A lone surrogate escape, such as `"\ud800"` or a high surrogate with no low one after it, is a parse error: `bad JSON unicode escape (lone surrogate)`, or `error.SyntaxError` in Zig. Canonical `JSON.parse` keeps it as a lone UTF-16 unit, which a UTF-8 string cannot hold, so these ports refuse it rather than substitute U+FFFD or keep bytes that are not UTF-8. Java, Kotlin, Scala, Clojure and Dart hold UTF-16 strings and keep it, as canonical does. An escaped pair such as `"\ud83d\ude00"` is one character in all of them, equal to the literal. |
+| C, C++, Rust, Zig, Lua, OCaml, Haskell, Elixir, Swift, Lean | A lone surrogate escape, such as `"\ud800"` or a high surrogate with no low one after it, is a parse error: `bad JSON unicode escape (lone surrogate)`, or `error.SyntaxError` in Zig. Canonical `JSON.parse` keeps it as a lone UTF-16 unit, which a UTF-8 string cannot hold, so these ports refuse it rather than substitute U+FFFD or keep bytes that are not UTF-8. Java, F#, Kotlin, Scala, Clojure and Dart hold UTF-16 strings and keep it, as canonical does. An escaped pair such as `"\ud83d\ude00"` is one character in all of them, equal to the literal. |
 | Rust | Maps are `BTreeMap`, so key order is sorted rather than insertion order. The regex engine supports the common subset: literals, classes, groups, alternation, `* + ? {m,n}`, `\d \w \s`, anchors. |
-| Java, C++, C#, Kotlin, Swift | Numbers are all doubles, matching JSON. |
+| Java, C++, C#, F#, Kotlin, Swift | Numbers are all doubles, matching JSON. |
 | Python, Ruby, PHP | A whole number in a spec is read as an integer, not a double, and written as one: `9007199254740993` stays itself, where the canonical reads the nearest double and writes `9007199254740992`. PHP does so within 64 bits. A fraction or an exponent makes the number a double in all three. |
 | Elixir | Erlang has no infinite float. A number past the double range, such as `1e999`, which the canonical reads as `Infinity`, is read as the whole number 2^1024, or its negative. It is a number, every float is below it, it equals only itself, and `jsonstr` writes it `null`, as it writes any whole number that large. Arithmetic that mixes it with a float raises. |
 | Lua | Tables cannot hold `nil`, and an empty list and an empty map are the same table, so the port uses explicit `NULL`/`ABSENT` sentinels and tags every container with a metatable. |
@@ -951,7 +962,7 @@ deliberate, documented limitation, not a bug to be fixed by diverging.
 | boru | One `none` plays both JSON null and "no value", so under `null: false` an entry with no `out` is satisfied by a null result as well as by no result - canonical `deepequal` holds those apart (*"undefined and null are distinct"*) and reports a mismatch for the first. Under `null: true` the question does not arise: both sides become `__NULL__` first. The regex engine behind `mini re` is RE2, so a `/.../` match leaf using a backreference or lookaround cannot behave as it does in TypeScript; the common subset - literals, classes, groups, alternation, `* + ? {m,n}`, `\d \w \s`, anchors - is what is available, as in Rust and C. |
 
 Everything else - entry semantics, sentinels, match rules, flag behaviour,
-failure text - is *intended* to be identical across all twenty-four ports,
+failure text - is *intended* to be identical across all twenty-five ports,
 and the Fibonacci suite proves it **only for the cases the corpus actually
 exercises**.
 

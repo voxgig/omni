@@ -17,8 +17,8 @@
 # Every port directory. Target names are the directory names, used verbatim
 # as `make -C <dir>`. Each port ships at least `test`; `build`, `inspect`
 # and `clean` are invoked tolerantly.
-ALL_LANGS = typescript javascript python ruby php perl lua go rust java csharp kotlin \
-        scala clojure c cpp zig swift dart elixir ocaml haskell lean boru
+ALL_LANGS = typescript javascript python ruby php perl lua go rust java csharp fsharp \
+        kotlin scala clojure c cpp zig swift dart elixir ocaml haskell lean boru
 
 # PORTS ON HOLD. Dropped from the aggregate targets that run a toolchain --
 # test, build, inspect -- and from nothing else. `make test-boru`, `make -C

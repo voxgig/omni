@@ -115,6 +115,7 @@ REQUIRED_PORTS = (
     "csharp",
     "dart",
     "elixir",
+    "fsharp",
     "go",
     "haskell",
     "java",

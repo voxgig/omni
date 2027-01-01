@@ -54,7 +54,7 @@ produced and why it was demoted.
 
 A full guide has four parts: a tutorial, how-to recipes, a reference, and
 an explanation, in that order. Upstream gives each part its own file.
-This project has 24 ports and one guide, so the part is a **numbered
+This project has 25 ports and one guide, so the part is a **numbered
 section** inside `DOCS.md`, and the rules attach to the section:
 
 | Part | Where | May | May not |
@@ -87,7 +87,7 @@ question somebody is actually asking.
 
 ### The canonical page owns the behaviour
 
-This project has a second axis upstream does not: 24 ports of one runner.
+This project has a second axis upstream does not: 25 ports of one runner.
 The rule that falls out of it is the documentation half of the rule the
 code already follows.
 

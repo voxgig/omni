@@ -1,7 +1,7 @@
 # omni
 
 **Shared multi language testing.** One test spec, written once as plain
-JSON, run by the same runner in twenty-four languages.
+JSON, run by the same runner in twenty-five languages.
 
 Write the behaviour of a library once. Verify it everywhere.
 
@@ -64,6 +64,7 @@ can be replaced by one shared implementation (see
 | Rust | [`rust/`](rust/) | `cargo test` | in-tree JSON parser + regex engine |
 | Java | [`java/`](java/) | `make test` | JDK only, in-tree JSON parser |
 | C# | [`csharp/`](csharp/) | `make test` | BCL only |
+| F# | [`fsharp/`](fsharp/) | `make test` | .NET and `FSharp.Core` only |
 | Kotlin | [`kotlin/`](kotlin/) | `make test` | in-tree JSON parser |
 | Scala | [`scala/`](scala/) | `make test` | Scala 3; immutable values throughout |
 | Clojure | [`clojure/`](clojure/) | `make test` | in-tree JSON parser; native maps/vectors |

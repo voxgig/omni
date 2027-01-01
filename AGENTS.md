@@ -23,7 +23,7 @@ comprehensive guide).
 
 ## What this repository is
 
-omni is one test runner, defined once and ported faithfully to twenty-four
+omni is one test runner, defined once and ported faithfully to twenty-five
 languages, so that a single JSON spec file produces identical pass/fail
 results everywhere.
 
@@ -117,6 +117,7 @@ directory and use its `Makefile`.
 | Rust | `rust/` | `cargo test` | in-tree JSON + regex |
 | Java | `java/` | `make test` | plain `javac`; in-tree JSON |
 | C# | `csharp/` | `make test` | BCL only; runs the built binary, not `dotnet run` |
+| F# | `fsharp/` | `make test` | .NET and `FSharp.Core` only; `match` is a keyword, so its name takes double backticks |
 | Kotlin | `kotlin/` | `make test` | `kotlinc` to a jar; in-tree JSON |
 | Scala | `scala/` | `make test` | Scala 3; immutable values |
 | Clojure | `clojure/` | `make test` | in-tree JSON; `==` for numbers |
@@ -214,8 +215,8 @@ release from main would have dropped.
 
 ## Conventions
 
-- **Casing.** `makeRunner` (TS/JS/Python/PHP/Perl/Java/C++/Kotlin/Swift/
-  Dart/Lua/Scala/Lean), `make_runner` (Ruby/Rust/Elixir/OCaml),
+- **Casing.** `makeRunner` (TS/JS/Python/PHP/Perl/Java/C++/F#/Kotlin/
+  Swift/Dart/Lua/Scala/Lean), `make_runner` (Ruby/Rust/Elixir/OCaml),
   `make-runner` (Clojure), `MakeRunner` (Go/C#), `omni_make_runner` (C).
   Parity is checked case-, hyphen- and underscore-insensitively, and
   ignores the C `omni_` prefix.
@@ -226,7 +227,7 @@ release from main would have dropped.
 - **Failure text is API.** The message format in
   [`DOCS.md`](DOCS.md#6-failure-messages) is identical in every port and is
   asserted by each port's "reports entry index and id" test. Changing it
-  means changing all twenty-four.
+  means changing all twenty-five.
 - **Comments explain why, not what.** Follow COMMENT-POLICY.md for the density limit.
 - **Commit messages.** Conventional and scoped: `fix(go): ...`,
   `feat(spec): ...`, `docs: ...`. Say what changed, why, and what tests
@@ -238,10 +239,10 @@ release from main would have dropped.
 - **`null` is not "absent".** Group A of the sentinel rules exists because
   most JSON parsers conflate them. `getpath` returns an *absent* marker, not
   null, when a step is missing - `Json::Absent` in Rust, `ABSENT` in
-  Python/Ruby/Perl/Go/Java/Lua/Dart/C#, `OMNI_ABSENT` in C,
-  `Json::Type::Absent` in C++, `Absent` in Swift/Kotlin/Scala/OCaml/Haskell,
-  `none` in Zig/Lean, `:"$omni_absent"` in Elixir, `::absent` in Clojure.
-  Never collapse the two.
+  Python/Ruby/Perl/Go/Java/Lua/Dart/C#, `Absent.Mark` in F#, `OMNI_ABSENT`
+  in C, `Json::Type::Absent` in C++, `Absent` in
+  Swift/Kotlin/Scala/OCaml/Haskell, `none` in Zig/Lean, `:"$omni_absent"` in
+  Elixir, `::absent` in Clojure. Never collapse the two.
 - **`fixjson` runs over the whole group, not just the result.** With
   `null: true`, nulls inside `in` and `args` also become `"__NULL__"`.
   A group whose inputs need real nulls must run with `{null: false}`.
@@ -269,7 +270,7 @@ release from main would have dropped.
 
 ## Release and publish
 
-Twenty-four ports, **seven of which have a release route**. Those seven go
+Twenty-five ports, **seven of which have a release route**. Those seven go
 two different ways:
 
 | ports | released by | tag |
@@ -283,13 +284,13 @@ why it is not in `release.yml` — that file is registered with npm trusted
 publishing against its **filename**, and nothing needing no registry
 credential belongs near it.
 
-**The other seventeen ports have no release route at all**, and that is
+**The other eighteen ports have no release route at all**, and that is
 settled rather than pending. `swift` is deliberately excluded and *cannot* use
 the tag scheme: SwiftPM loads a source-control dependency's manifest from the
 repository ROOT, so serving `omni/swift` by ref would mean a `Package.swift`
 at `/` and this polyglot repository reading as "a Swift package" to every
 other consumer — and SwiftPM rejects a prefixed tag anyway, colliding with the
-scheme Go mandates. The remaining sixteen have no published artifact of any
+scheme Go mandates. The remaining seventeen have no published artifact of any
 kind; **the checkout is their only route** (`DOCS.md` §8.3).
 
 **The `<port>/` prefix is load-bearing.** Go resolves a subdirectory module's
@@ -366,7 +367,7 @@ write-up of the shared design.
 
 [`STYLE-GUIDE.md`](STYLE-GUIDE.md) is normative for the reader-facing
 pages: the root `README.md` and `DOCS.md`, and every port's `README.md` —
-26 pages. Two gates enforce it and both run in CI
+27 pages. Two gates enforce it and both run in CI
 (`.github/workflows/docs.yml`) and under `make test`:
 
 | Gate | Checks |

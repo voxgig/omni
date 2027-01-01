@@ -68,6 +68,7 @@ PORTS = {
     'c': ['c/src'],
     'cpp': ['cpp/src'],
     'csharp': ['csharp/src'],
+    'fsharp': ['fsharp/src'],
     'kotlin': ['kotlin/src'],
     'scala': ['scala/src'],
     'clojure': ['clojure/src'],
