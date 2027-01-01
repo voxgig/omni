@@ -16,10 +16,11 @@ use Voxgig::Omni::Util qw(
   clone deepequal getpath isabsent isbool islist ismap isnode isnum
   jsonstr pathify stringify walk
 );
+use Voxgig::Omni::Pattern qw(checkpattern search);
 
 use Exporter 'import';
 our @EXPORT_OK = qw(
-  makeRunner loadspec resolvespec matchval match fixjson errify nullmodifier
+  makeRunner loadspec resolvespec matchval checkpattern match fixjson errify nullmodifier
   SPECVERSION CAPABILITIES
 );
 
@@ -73,7 +74,7 @@ sub loadspec {
         local $/ = undef;
         my $text = <$handle>;
         close($handle);
-        return JSON::PP->new->decode($text);
+        return JSON::PP->new->utf8->decode($text);
     }
 
     return $specref;
@@ -472,7 +473,7 @@ sub handleerror {
 
     if ( defined $entryerr ) {
         my $istrue = ( JSON::PP::is_bool($entryerr) && $entryerr ) ? 1 : 0;
-        if ( $istrue || matchval( $entryerr, errmessage($err) ) ) {
+        if ( $istrue || found( $flags, $index, $entry, $entryerr, errmessage($err) ) ) {
             if ( defined $entry->{match} ) {
                 match(
                     $flags, $index, $entry,
@@ -556,7 +557,7 @@ sub match {
                 stringify($val), 'absent' );
         }
 
-        if ( !matchval( $val, $baseval ) ) {
+        if ( !found( $flags, $index, $entry, $val, $baseval ) ) {
             die fail( $flags, $index, $entry, 'match failed at ' . $where,
                 stringify($val), stringify($baseval) );
         }
@@ -567,52 +568,35 @@ sub match {
     walk( clone($check), $apply );
 }
 
-# The canonical's \d and \w are ASCII, and its \b is where a \w meets none.
-my %ASCIISET = (
-    d => '\p{PosixDigit}',
-    D => '\P{PosixDigit}',
-    w => '\p{PosixWord}',
-    W => '\P{PosixWord}',
-);
-
-# Spell a pattern's \d, \w and \b, and their opposites, as the canonical
-# reads them. In a class \b is a backspace, so the scan follows the classes,
-# and \b{wb} is a boundary of another kind.
-sub asciiclasses {
-    my ($source) = @_;
-
-    my $out     = '';
-    my $inclass = 0;
-
-    pos($source) = 0;
-    while ( pos($source) < length $source ) {
-        if ( $source =~ /\G\\(.)(?=(\{)?)/gcs ) {
-            my ( $name, $typed ) = ( $1, $2 );
-            my $boundary = ( 'b' eq $name || 'B' eq $name ) && !$inclass && !$typed;
-            $out .=
-                exists $ASCIISET{$name} ? $ASCIISET{$name}
-              : $boundary               ? "(?a:\\$name)"
-              :                           "\\$name";
-        }
-        elsif ( $inclass && $source =~ /\G(\[:\^?[a-z]+:\])/gc ) {
-            $out .= $1;
-        }
-        elsif ( !$inclass && $source =~ /\G(\[\^?\]?)/gc ) {
-            $out .= $1;
-            $inclass = 1;
-        }
-        else {
-            $source =~ /\G(.)/gcs;
-            $inclass = 0 if ']' eq $1;
-            $out .= $1;
-        }
-    }
-
-    return $out;
-}
-
 # Match one leaf: /regex/ or case-insensitive substring for strings.
 sub matchval {
+    my ( $check, $base ) = @_;
+    my ( $yes, $refusal ) = matchleaf( $check, $base );
+    die Voxgig::Omni::OmniError->new( 'omni: ' . $refusal ) if defined $refusal;
+    return $yes;
+}
+
+# The runner's own use of a want: a pattern the gate refuses fails the entry.
+sub found {
+    my ( $flags, $index, $entry, $check, $base ) = @_;
+    my ( $yes, $refusal ) = matchleaf( $check, $base );
+    die fail( $flags, $index, $entry, $refusal ) if defined $refusal;
+    return $yes;
+}
+
+# The source of a want that is a pattern: it stands in slashes, with at least
+# one unit between them and no line end among them.
+sub sourceof {
+    my ($want) = @_;
+    return undef if length($want) < 3 || '/' ne substr( $want, 0, 1 ) || '/' ne substr( $want, -1 );
+    my $source = substr( $want, 1, -1 );
+    return undef if $source =~ /[\x{A}\x{D}\x{2028}\x{2029}]/;
+    return $source;
+}
+
+# One leaf: yes or no, or nothing and the gate's sentence for a want that is
+# a pattern outside the subset.
+sub matchleaf {
     my ( $check, $base ) = @_;
 
     return 1 if deepequal( $check, $base );
@@ -633,16 +617,8 @@ sub matchval {
 
         my $basestr = stringify($base);
 
-        if ( $want =~ m{^/(.+)/$}s ) {
-            my $pattern = $1;
-
-            # Perl matches by Unicode's rules once it holds the pattern or
-            # the text as characters; held as bytes, both have ASCII's \d,
-            # \w and \b already, and a \p{} would change the rest.
-            $pattern = asciiclasses($pattern)
-              if utf8::is_utf8($pattern) || utf8::is_utf8($basestr);
-            return ( $basestr =~ /$pattern/ ) ? 1 : 0;
-        }
+        my $source = sourceof($want);
+        return search( $source, $basestr ) if defined $source;
 
         return ( index( lc($basestr), lc($want) ) >= 0 ) ? 1 : 0;
     }

@@ -12,7 +12,7 @@ use File::Spec;
 use File::Temp ();
 use JSON::PP ();
 use POSIX ();
-use Test::More tests => 33;
+use Test::More tests => 34;
 
 use Voxgig::Omni::Runner qw(makeRunner);
 use Fib qw(fib fibinfo fibrange fibseq);
@@ -357,11 +357,8 @@ subtest q{numstr: a number's text is JavaScript's, in any locale} => sub {
     POSIX::setlocale( POSIX::LC_ALL(), $was );
 };
 
-# A spec file spells a character past ASCII one of two ways, and the
-# runner's reader hands each on differently. Written \uXXXX, it reaches the
-# matcher as that character. Written raw, it reaches it as its bytes, each a
-# character of its own, so a pattern that counts characters, or looks
-# between them, is not asked of raw text here.
+# A spec file spells a character past ASCII one of two ways, written \uXXXX
+# or raw, and the runner's reader hands on the same character for both.
 subtest q{match: a pattern's \d, \w and \b are ASCII's} => sub {
     my ( $handle, $path ) = File::Temp::tempfile( UNLINK => 1 );
     binmode $handle;
@@ -399,7 +396,7 @@ subtest q{match: a pattern's \d, \w and \b are ASCII's} => sub {
         [ '^\D+$',      $rawthree, '3' ],
         [ '^e\W+$',     $rawmark,  'ee' ],
     );
-    plan tests => 1 + 2 * scalar(@rows);
+    plan tests => 2 + 2 * scalar(@rows);
 
     for my $row (@rows) {
         my ( $pattern, $matched, $unmatched ) = @$row;
@@ -407,9 +404,40 @@ subtest q{match: a pattern's \d, \w and \b are ASCII's} => sub {
         ok( !Voxgig::Omni::Runner::matchval( "/$pattern/", $unmatched ), "/$pattern/ does not match" );
     }
 
-    # A text perl holds as bytes has ASCII's classes already, and its
-    # pattern is used as written: perl's own match is the answer.
+    # A text is its characters, however perl holds it. Perl's own match of
+    # this pattern says no to the text held as bytes and yes to it held as
+    # characters.
     my $bytes = "a\xA0";
-    is( Voxgig::Omni::Runner::matchval( '/^\w\s$/', $bytes ), ( $bytes =~ /^\w\s$/ ) ? 1 : 0,
-        'a pattern on bytes is used as written' );
+    my $chars = $bytes;
+    utf8::upgrade($chars);
+    ok( Voxgig::Omni::Runner::matchval( '/^\w\s$/', $bytes ), 'a text held as bytes' );
+    ok( Voxgig::Omni::Runner::matchval( '/^\w\s$/', $chars ), 'the same text held as characters' );
+};
+
+# In the Turkish locale of this file's second run, perl's engine finds
+# U+0130 and U+0131 in a class that holds neither.
+subtest q{match: a class holds what it names, in any locale} => sub {
+    my ( $dotted, $dotless ) = ( chr 0x130, chr 0x131 );
+
+    # A pattern, a text it matches and a text it does not.
+    my @rows = (
+        [ '^[^\W]$',              'I',      $dotted ],
+        [ '^[^\W]$',              'i',      $dotless ],
+        [ '^[i\u0100]$',          'i',      $dotted ],
+        [ '^[I\u0100]$',          'I',      $dotless ],
+        [ '^[^\u0130]$',          $dotless, $dotted ],
+        [ '^[^\u0131]$',          $dotted,  $dotless ],
+        [ '^[\u0130]$',           $dotted,  'i' ],
+        [ '^\u0131$',             $dotless, 'I' ],
+        [ '^[\u012f-\u0130]+$',  chr(0x12F) . $dotted, $dotless ],
+        [ '^[\u0131-\u0132]+$',  $dotless . chr(0x132), $dotted ],
+        [ '^[\u0000-\uffff]{4}$', 'I' . $dotted . $dotless . 'i', chr(0x1F600) ],
+    );
+    plan tests => 2 * scalar(@rows);
+
+    for my $row (@rows) {
+        my ( $pattern, $matched, $unmatched ) = @$row;
+        ok( Voxgig::Omni::Runner::matchval( "/$pattern/", $matched ),    "/$pattern/ matches" );
+        ok( !Voxgig::Omni::Runner::matchval( "/$pattern/", $unmatched ), "/$pattern/ does not match" );
+    }
 };
