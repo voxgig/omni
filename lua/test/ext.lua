@@ -32,12 +32,41 @@ end
 
 local function FIB(n) return fib.fib(n) end
 
+-- The pattern pins reach matchval and checkpattern through these subjects,
+-- which count their calls so that the suite can tell a skipped entry.
+local PATTERNCALLS = 0
+
+local function MATCHVAL(want, base)
+  PATTERNCALLS = PATTERNCALLS + 1
+  return runner.matchval(want, base)
+end
+
+local function CHECKPATTERN(source)
+  PATTERNCALLS = PATTERNCALLS + 1
+  return runner.checkpattern(source) or ''
+end
+
+-- Lua has one kind of table, so a map or a list is any table here.
+local function patternentries(val)
+  if 'table' ~= type(val) then
+    return 0
+  end
+  local fn = rawget(val, 'fn')
+  local count = ('matchval' == fn or 'checkpattern' == fn) and 1 or 0
+  for _, kid in pairs(val) do
+    count = count + patternentries(kid)
+  end
+  return count
+end
+
 local function fibprovider()
   local subjects = {
     fib = FIB,
     fibseq = function(n) return fib.fibseq(n) end,
     fibrange = function(a, b) return fib.fibrange(a, b) end,
     fibinfo = function(n) return fib.fibinfo(n) end,
+    matchval = MATCHVAL,
+    checkpattern = CHECKPATTERN,
   }
 
   return {
@@ -122,6 +151,25 @@ end)
 testcase('ctxargs', function() R.runset(R.set('ctxargs'), FIBSHIFTED) end)
 testcase('fn', function() R.runset(R.set('fn'), FIB) end)
 testcase('wait', function() R.runset(R.set('wait'), FIB) end)
+
+testcase('pattern', function()
+  local P = runner.makeRunner(specfile('ext.json'), fibprovider())('pattern')
+  local names = {}
+  for name in pairs(P.spec) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+
+  PATTERNCALLS = 0
+  for _, name in ipairs(names) do
+    P.runset(P.set(name))
+  end
+
+  local entries = patternentries(runner.loadspec(specfile('ext.json')))
+  if 0 == entries or PATTERNCALLS ~= entries then
+    error('omni: ' .. PATTERNCALLS .. ' of ' .. entries .. ' pattern entries ran', 0)
+  end
+end)
 
 testcase('a waiting entry that passes fails the set', function()
   local W = makerunner(v1({ 'wait' }, {
@@ -278,6 +326,140 @@ testcase('all reports every failure at once', function()
   refuses(function() A.runsetflags(A.set('g'), { all = true }, FIB) end,
     '^omni: fib: 2 of 3 entries failed\n.*fib%[0%]: result mismatch.*fib%[2%]: result mismatch')
   refuses(function() A.runset(A.set('g'), FIB) end, '^omni: fib%[0%]: result mismatch')
+end)
+
+local OUTSIDE = 'pattern outside the subset: '
+local LAZY = OUTSIDE .. 'a lazy quantifier (the greedy one matches the same texts) at '
+local NOCOUNT = OUTSIDE .. 'a { that opens no count (write \\{) at '
+
+local function same(want, got)
+  if want ~= got then
+    error('omni: expected ' .. tostring(want) .. ', got ' .. tostring(got), 0)
+  end
+end
+
+-- Run `fn` and give back the message of the OmniError it raises.
+local function omnimessage(fn)
+  local ok, err = pcall(fn)
+  if ok then
+    error('omni: expected a failure', 0)
+  end
+  if not runner.isomnierror(err) then
+    error(err, 0)
+  end
+  return runner.errmessage(err)
+end
+
+testcase("a want outside the subset fails its entry, with the gate's sentence", function()
+  local G = makerunner(v1({}, {
+    u.map({ ['in'] = -3, err = '/index+?/' }),
+    u.map({ ['in'] = 5, out = 5, match = u.map({ out = '/5{,2}/' }) }),
+    u.map({ ['in'] = 6, out = 8 }),
+  }))
+  local lazy = 'omni: fib[0]: ' .. LAZY .. '6: /index+?/\n'
+    .. '  entry:    {"err":"/index+?/","in":-3,"out":"__NULL__"}'
+  local count = 'omni: fib[1]: ' .. NOCOUNT .. '1: /5{,2}/\n'
+    .. '  entry:    {"in":5,"match":{"out":"/5{,2}/"},"out":5}'
+  same('omni: fib: 2 of 3 entries failed\n' .. lazy .. '\n' .. count,
+    omnimessage(function() G.runsetflags(G.set('g'), { all = true }, FIB) end))
+  same(lazy, omnimessage(function() G.runset(G.set('g'), FIB) end))
+end)
+
+testcase('matchval raises on a pattern outside the subset', function()
+  same('omni: ' .. LAZY .. '2: /a+?/', omnimessage(function() runner.matchval('/a+?/', 'aa') end))
+  same('omni: ' .. NOCOUNT .. '1: /a{,3}/',
+    omnimessage(function() runner.matchval('/a{,3}/', 'a{,3}') end))
+end)
+
+testcase('equality and the form of a want come before the gate', function()
+  same(true, runner.matchval('/a+?/', '/a+?/'))
+  same(true, runner.matchval('a+?', 'xA+?x'))
+  same(true, runner.matchval('/a\n+?/', 'x/A\n+?/x'))
+  same(true, runner.matchval('/a\r+?/', 'x/A\r+?/x'))
+  same(true, runner.matchval('/a\u{2028}+?/', 'x/A\u{2028}+?/x'))
+  same(true, runner.matchval('/a\u{2029}+?/', 'x/A\u{2029}+?/x'))
+  same(true, runner.matchval('//', 'a//b'))
+end)
+
+testcase('checkpattern answers with nothing or one sentence', function()
+  same(nil, runner.checkpattern('a+'))
+  same(LAZY .. '2: /a+?/', runner.checkpattern('a+?'))
+  same(OUTSIDE .. 'an empty pattern at 0: //', runner.checkpattern(''))
+end)
+
+testcase('regex.find answers no for a source outside the subset', function()
+  local regex = require('regex')
+  same(true, regex.find('a+', 'caab'))
+  same(false, regex.find('a+', 'cb'))
+  same(false, regex.find('a+?', 'caab'))
+  same(false, regex.find('', ''))
+end)
+
+testcase('the gate holds at the edges of a count, a depth and a length', function()
+  local past = OUTSIDE .. 'a count past 1000 at 1: '
+  local heavy = OUTSIDE .. 'counts that multiply past 1000 at 0: '
+  local deep = string.rep('(', 50) .. 'a' .. string.rep(')', 50)
+  local deeper = '(' .. deep .. ')'
+  local long = string.rep('a', 70000)
+
+  local function taken(source)
+    return { source, nil }
+  end
+  local function refused(source, lead)
+    return { source, lead .. '/' .. source .. '/' }
+  end
+
+  for _, row in ipairs({
+    taken('a{0999}'), taken('a{1000}'), taken('a{0,1000}'), taken('a{1000,}'),
+    refused('a{1001}', past), refused('a{01000}', past), refused('a{1000,1001}', past),
+    refused('a{4294967297}', past), refused('a{9223372036854775807}', past),
+    refused('a{9223372036854775808}', past), refused('a{18446744073709551617}', past),
+    refused('a{99999999999999999999}', past),
+    refused('a{2,1}', OUTSIDE .. 'a count out of order at 1: '),
+    taken('((a{10}){10}){10}'), taken('(a{0}){1000}'), taken('(a{1000}){0}'),
+    taken('(a?){1000}'), taken('(a{1000})*'),
+    refused('((a{10}){10}){11}', heavy), refused('(a{2}){501}', heavy),
+    taken(deep), taken(string.rep('(?:', 50) .. 'a' .. string.rep(')', 50)),
+    refused(deeper, OUTSIDE .. 'groups nested past 50 at 50: '),
+    refused(long .. '+?', LAZY .. '70001: '), taken(long .. 'b'),
+    taken('\\xff'), taken('\\uffff'), taken('\\u0000'), taken('[\\x00-\\uffff]'),
+    taken('\\ud7ff\\ue000'),
+  }) do
+    local said = runner.checkpattern(row[1])
+    if row[2] ~= said then
+      error('omni: ' .. row[1]:sub(1, 40) .. ' gave ' .. tostring(said):sub(1, 120), 0)
+    end
+  end
+
+  local thousand = string.rep('a', 1000)
+  same(true, runner.matchval('/^a{1000}$/', thousand))
+  same(false, runner.matchval('/^a{1000}$/', thousand:sub(2)))
+  same(false, runner.matchval('/^a{1000}$/', thousand .. 'a'))
+  same(true, runner.matchval('/^((a{10}){10}){10}$/', thousand))
+end)
+
+-- A matcher that tries again from each failure, or calls itself once a
+-- unit, does not end on this text. One pass takes a few seconds.
+local LONGBOUND = 60
+
+testcase('a text of a million units is matched in one pass', function()
+  local text = 'a' .. string.rep('x', 1000000) .. 'b'
+  local start = os.clock()
+
+  for _, row in ipairs({
+    { '/^a.*b$/', true }, { '/(a|x)*b/', true }, { '/^[^b]*b$/', true }, { '/^(ax*)+b$/', true },
+    { '/^a(x|y)*b$/', true }, { '/\\d/', false }, { '/^a[\\s\\S]*b$/', true },
+    { '/^a.*c$/', false },
+  }) do
+    if row[2] ~= runner.matchval(row[1], text) then
+      error('omni: ' .. row[1] .. ' on the long text', 0)
+    end
+  end
+
+  local took = os.clock() - start
+  if LONGBOUND < took then
+    error(string.format('omni: %.1f s of processor time, past the %d allowed', took, LONGBOUND), 0)
+  end
 end)
 
 print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed')

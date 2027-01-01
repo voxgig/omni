@@ -244,8 +244,27 @@ function M.errbase(err, provider)
   return M.errify(err)
 end
 
---- Match one leaf: /regex/ or case-insensitive substring for strings.
-function M.matchval(check, base)
+--- Nothing when the source is in the pattern subset, otherwise one sentence
+-- that says why not.
+function M.checkpattern(source)
+  return regex.check(source)
+end
+
+-- The source of a want that is a pattern: two slashes around one unit or
+-- more, none of them a line end. Any other want is a text.
+local function sourceof(want)
+  if 3 > #want or '/' ~= want:sub(1, 1) or '/' ~= want:sub(-1) then
+    return nil
+  end
+  if want:find('[\n\r]') or want:find('\xe2\x80[\xa8\xa9]') then
+    return nil
+  end
+  return want:sub(2, -2)
+end
+
+-- Whether the want is found in the value, or the gate's sentence for a
+-- pattern outside the subset.
+local function matchleaf(check, base)
   if u.deepequal(check, base) then
     return true
   end
@@ -264,14 +283,28 @@ function M.matchval(check, base)
 
     local basestr = u.stringify(base)
 
-    if 2 < #want and '/' == want:sub(1, 1) and '/' == want:sub(-1) then
-      return regex.find(want:sub(2, #want - 1), basestr)
+    local source = sourceof(want)
+    if nil ~= source then
+      local prog, refusal = regex.compile(source)
+      if nil == prog then
+        return refusal
+      end
+      return regex.run(prog, basestr)
     end
 
     return nil ~= fold(basestr):find(fold(want), 1, true)
   end
 
   return u.deepequal(want, base)
+end
+
+--- Match one leaf: /regex/ or case-insensitive substring for strings.
+function M.matchval(check, base)
+  local verdict = matchleaf(check, base)
+  if 'string' == type(verdict) then
+    error(M.OmniError('omni: ' .. verdict))
+  end
+  return verdict
 end
 
 --- Convert NULLMARK sentinels back into real nulls.
@@ -319,6 +352,15 @@ local function fail(label, index, entry, reason, expected, actual)
   msg = msg .. '\n  entry:    ' .. u.stringify(entrysummary(entry))
 
   return M.OmniError(msg, entry)
+end
+
+-- The runner's own use of a want: a pattern the gate refuses fails the entry.
+local function found(label, index, entry, check, base)
+  local verdict = matchleaf(check, base)
+  if 'string' == type(verdict) then
+    error(fail(label, index, entry, verdict))
+  end
+  return verdict
 end
 
 -- Strict entry validation, applied when the spec declares version 1 or
@@ -471,7 +513,7 @@ local function matchcheck(label, index, entry, check, base, path)
       u.stringify(check), 'absent'))
   end
 
-  if not M.matchval(check, baseval) then
+  if not found(label, index, entry, check, baseval) then
     error(fail(label, index, entry, 'match failed at ' .. where,
       u.stringify(check), u.stringify(baseval)))
   end
@@ -518,7 +560,7 @@ local function handleerror(label, index, entry, err, provider)
   local entryerr = u.get(entry, 'err')
 
   if not u.isnone(entryerr) then
-    if true == entryerr or M.matchval(entryerr, M.errmessage(err)) then
+    if true == entryerr or found(label, index, entry, entryerr, M.errmessage(err)) then
       local check = u.get(entry, 'match')
       if not u.isnone(check) then
         local base = u.map({
