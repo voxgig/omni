@@ -9,7 +9,7 @@ import { before, describe, test } from 'node:test'
 import assert from 'node:assert'
 
 import {
-  CAPABILITIES, OmniError, Provider, RunPack, Subject, checkpattern, loadspec, makeRunner, matchval,
+  CAPABILITIES, OmniError, Provider, RunPack, Subject, checkpattern, jsonstr, loadspec, makeRunner, matchval,
 } from '../src'
 import { fib, fibinfo, fibrange, fibseq } from './fib'
 
@@ -262,6 +262,9 @@ describe('pattern', () => {
     assert.strictEqual(matchval('/a+?/', '/a+?/'), true)
     assert.strictEqual(matchval('a+?', 'xA+?x'), true)
     assert.strictEqual(matchval('/a\n+?/', 'x/A\n+?/x'), true)
+    assert.strictEqual(matchval('/a\r+?/', 'x/A\r+?/x'), true)
+    assert.strictEqual(matchval('/a\u2028+?/', 'x/A\u2028+?/x'), true)
+    assert.strictEqual(matchval('/a\u2029+?/', 'x/A\u2029+?/x'), true)
     assert.strictEqual(matchval('//', 'a//b'), true)
   })
 
@@ -278,5 +281,64 @@ describe('pattern', () => {
     assert.strictEqual(checkpattern('\ude00\ud83d'), half + '0: /\ude00\ud83d/')
     assert.strictEqual(checkpattern('\\\ud83d'), half + '1: /\\\ud83d/')
     assert.strictEqual(checkpattern('(?:\ud83d\ude00)+'), undefined)
+  })
+
+  test('half of a character past the BMP in a text is a unit like any other', () => {
+    const high = '\ud83d'
+    const low = '\ude00'
+    const rows: [string, string, boolean][] = [
+      ['/^.$/', high, true], ['/^.$/', low, true], ['/^..$/', high + low, true], ['/^.$/', high + low, false],
+      ['/^..$/', low + high, true], ['/^[^a]$/', high, true], ['/^\\W$/', low, true], ['/^\\w$/', low, false],
+      ['/^\\S$/', high, true], ['/a.b/', 'a' + high + 'b', true], ['/^a.b$/', 'a' + high + low + 'b', false],
+      ['/\\bx/', high + 'x', true], ['/^\\D\\D$/', low + low, true], ['x', high + 'X' + low, true],
+      [high, high, true], [high, 'a' + high + 'b', true],
+    ]
+    for (const [want, text, found] of rows) {
+      assert.strictEqual(matchval(want, text), found, JSON.stringify([want, text]))
+    }
+    assert.throws(() => matchval('/' + high + '/', 'a' + high), (err: any) =>
+      err instanceof OmniError &&
+      'omni: ' + OUTSIDE + 'half of a character past the BMP at 0: /' + high + '/' === err.message)
+  })
+
+  test('a count and a nesting are held at their bounds, whatever the digits', () => {
+    for (const source of ['a{0999}', 'a{1000}', 'a{0,1000}', 'a{1000,}', '((a{10}){10}){10}', '(a{0}){1000}',
+      '(a{1000}){0}', '(a?){1000}', '(a{1000})*', '\\xff', '\\uffff', '\\u0000', '[\\x00-\\uffff]',
+      '\\ud7ff\\ue000']) {
+      assert.strictEqual(checkpattern(source), undefined, source)
+    }
+    for (const source of ['a{1001}', 'a{01000}', 'a{1000,1001}', 'a{4294967297}', 'a{18446744073709551617}',
+      'a{99999999999999999999}']) {
+      assert.strictEqual(checkpattern(source), OUTSIDE + 'a count past 1000 at 1: /' + source + '/')
+    }
+    for (const source of ['((a{10}){10}){11}', '(a{2}){501}']) {
+      assert.strictEqual(checkpattern(source), OUTSIDE + 'counts that multiply past 1000 at 0: /' + source + '/')
+    }
+
+    const nest = (open: string, depth: number) => open.repeat(depth) + 'a' + ')'.repeat(depth)
+    assert.strictEqual(checkpattern(nest('(', 50)), undefined)
+    assert.strictEqual(checkpattern(nest('(?:', 50)), undefined)
+    assert.strictEqual(checkpattern(nest('(', 51)), OUTSIDE + 'groups nested past 50 at 50: /' + nest('(', 51) + '/')
+
+    const long = 'a'.repeat(70000)
+    assert.strictEqual(checkpattern(long + 'b'), undefined)
+    assert.strictEqual(checkpattern(long + '+?'),
+      OUTSIDE + 'a lazy quantifier (the greedy one matches the same texts) at 70001: /' + long + '+?/')
+
+    const text = 'a' + 'x'.repeat(1000) + 'b'
+    assert.strictEqual(matchval('/^a[^b]{1000}b$/', text), true)
+    assert.strictEqual(matchval('/^a[^b]{999}b$/', text), false)
+    assert.strictEqual(matchval('/^(?:ax*)+b$/', text), true)
+  })
+})
+
+describe('keys', () => {
+  test('jsonstr writes the keys of a map in the order of their code units', () => {
+    const map: Record<string, number> = {}
+    for (const key of ['b', 'a', '\uffee', '\ud83d\ude00', '10', '9', '\u00e9', 'e\u0301', 'Z']) {
+      map[key] = 1
+    }
+    assert.strictEqual(jsonstr(map),
+      '{"10":1,"9":1,"Z":1,"a":1,"b":1,"e\u0301":1,"\u00e9":1,"\ud83d\ude00":1,"\uffee":1}')
   })
 })
