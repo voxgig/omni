@@ -60,6 +60,7 @@ module Omni
     providerErrify,
     errmessage,
     matchval,
+    checkpattern,
     nullmodifier,
     regexFind,
     makeRunner,
@@ -68,9 +69,11 @@ module Omni
 where
 
 import Control.Exception (Exception, SomeException, displayException, evaluate, fromException, throwIO, try)
-import Data.Char (isAlphaNum, isAscii, isDigit, isSpace, toLower)
-import Data.List (isInfixOf, isPrefixOf, sortBy)
+import Control.Monad.ST (ST, runST)
+import Data.Char (isDigit, isSpace, toLower)
+import Data.List (foldl', isInfixOf, isPrefixOf, sortBy)
 import Data.Maybe (fromMaybe, isJust)
+import GHC.Arr (Array, STArray, bounds, listArray, newSTArray, readSTArray, writeSTArray, (!))
 import Numeric (showHex)
 import System.IO (IOMode (ReadMode), hGetContents', hSetEncoding, utf8, withFile)
 
@@ -261,7 +264,9 @@ jsonstr (JList entries) = "[" ++ joinwith "," (map jsonstr entries) ++ "]"
 jsonstr (JMap entries) =
   "{" ++ joinwith "," (map render sorted) ++ "}"
   where
-    sorted = sortBy (\(a, _) (b, _) -> compare a b) entries
+    -- By UTF-16 unit, as JavaScript sorts: a character past the BMP goes
+    -- before U+E000.
+    sorted = sortBy (\(a, _) (b, _) -> compare (units a) (units b)) entries
     render (key, entry) = quote key ++ ":" ++ jsonstr entry
 
 -- | Strings verbatim, everything else as compact JSON.
@@ -491,193 +496,475 @@ deepequal (JMap x) (JMap y) =
     && all (\(key, entry) -> maybe False (deepequal entry) (lookup key y)) x
 deepequal _ _ = False
 
--- ---- regex engine ----------------------------------------------------
+-- ---- the pattern subset ----------------------------------------------
 
--- Omni specs match error messages with @/pattern/@ expectations, so every
--- port needs a regex. Haskell has none in base, so omni carries this
--- engine, a direct port of the Rust one (rust/src/regex.rs).
+-- A @/pattern/@ want is held to one subset of regular expressions: a gate
+-- says whether a source is inside it, and a step engine finds a source in
+-- a text. Both read UTF-16 units, as a RegExp with no flag does. DOCS.md
+-- gives the grammar.
 
-data ClassItem
-  = IChar Char
-  | IRange Char Char
-  | IDigit Bool
-  | IWord Bool
-  | ISpace Bool
+maxcount, maxdepth :: Int
+maxcount = 1000
+maxdepth = 50
 
-data Node
-  = RChar Char
-  | RAny
-  | RClass [ClassItem] Bool
-  | RStart
-  | REnd
-  | RSeq [Node]
-  | RAlt [Node]
-  | RRepeat Node Int (Maybe Int) Bool
-
-regexParse :: String -> Maybe Node
-regexParse pattern = case parseAlt pattern of
-  Just (node, "") -> Just node
-  _ -> Nothing
-
-parseAlt :: String -> Maybe (Node, String)
-parseAlt text = do
-  (first, rest) <- parseSeq text
-  branches rest [first]
+-- | The UTF-16 units of a text. A character past the BMP is two of them,
+-- and half of one, which a String can hold, is one.
+units :: String -> [Int]
+units [] = []
+units (ch : rest)
+  | point < 0x10000 = point : units rest
+  | otherwise = (0xD800 + past `div` 0x400) : (0xDC00 + past `mod` 0x400) : units rest
   where
-    branches ('|' : more) acc = do
-      (branch, rest) <- parseSeq more
-      branches rest (branch : acc)
-    branches rest acc =
-      Just (if 1 == length acc then head acc else RAlt (reverse acc), rest)
+    point = fromEnum ch
+    past = point - 0x10000
 
-parseSeq :: String -> Maybe (Node, String)
-parseSeq = collect []
+ishigh, islow :: Int -> Bool
+ishigh unit = 0xD800 <= unit && unit <= 0xDBFF
+islow unit = 0xDC00 <= unit && unit <= 0xDFFF
+
+-- A set of units is a list of ranges, both ends of each in it.
+type Ranges = [(Int, Int)]
+
+digitset, wordset, spaceset, lineends :: Ranges
+digitset = [(0x30, 0x39)]
+wordset = [(0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)]
+spaceset =
+  [ (0x09, 0x0D),
+    (0x20, 0x20),
+    (0xA0, 0xA0),
+    (0x1680, 0x1680),
+    (0x2000, 0x200A),
+    (0x2028, 0x2029),
+    (0x202F, 0x202F),
+    (0x205F, 0x205F),
+    (0x3000, 0x3000),
+    (0xFEFF, 0xFEFF)
+  ]
+lineends = [(0x0A, 0x0A), (0x0D, 0x0D), (0x2028, 0x2029)]
+
+inranges :: Ranges -> Int -> Bool
+inranges [] _ = False
+inranges ((low, high) : rest) unit = (low <= unit && unit <= high) || inranges rest unit
+
+complement :: Ranges -> Ranges
+complement = gaps 0
   where
-    collect acc text
-      | null text || '|' == head text || ')' == head text = Just (RSeq (reverse acc), text)
-      | otherwise = do
-          (atom, rest) <- parseAtom text
-          (node, more) <- parseRepeat atom rest
-          collect (node : acc) more
+    gaps from [] = [(from, 0xFFFF) | from <= 0xFFFF]
+    gaps from ((low, high) : rest) = [(from, low - 1) | from < low] ++ gaps (high + 1) rest
 
-parseRepeat :: Node -> String -> Maybe (Node, String)
-parseRepeat atom text = case text of
-  '*' : rest -> greedy atom 0 Nothing rest
-  '+' : rest -> greedy atom 1 Nothing rest
-  '?' : rest -> greedy atom 0 (Just 1) rest
-  '{' : _ -> case parseCount text of
-    Just (low, high, rest) -> greedy atom low high rest
-    Nothing -> Just (atom, text)
-  _ -> Just (atom, text)
+-- The set a set escape names, by the unit of its letter, and whether the
+-- escape takes what is outside it.
+setof :: Int -> (Ranges, Bool)
+setof name
+  | name == fromEnum 'd' = (digitset, False)
+  | name == fromEnum 'D' = (digitset, True)
+  | name == fromEnum 'w' = (wordset, False)
+  | name == fromEnum 'W' = (wordset, True)
+  | name == fromEnum 's' = (spaceset, False)
+  | otherwise = (spaceset, True)
+
+isunitof :: String -> Int -> Bool
+isunitof chars unit = 0 <= unit && unit < 0x80 && toEnum unit `elem` chars
+
+-- What a backslash may stand before to mean the character itself.
+syntaxchars :: String
+syntaxchars = "^$\\.*+?()[]{}|/"
+
+data Pat
+  = PChar Int
+  | PClass Ranges Bool
+  | PStart
+  | PEnd
+  | PBoundary Bool
+  | PGroup Pat
+  | PSeq [Pat]
+  | PAlt [Pat]
+  | PRepeat Pat Int (Maybe Int)
+
+-- What is outside the subset, and the index of the unit it is at.
+type Refused = (String, Int)
+
+refused :: String -> Int -> Either Refused a
+refused what at = Left (what, at)
+
+-- The index of the first half that is not in a pair.
+lonehalf :: Int -> [Int] -> Maybe Int
+lonehalf at (high : low : rest) | ishigh high && islow low = at `seq` lonehalf (at + 2) rest
+lonehalf at (unit : rest)
+  | ishigh unit || islow unit = Just at
+  | otherwise = at `seq` lonehalf (at + 1) rest
+lonehalf _ [] = Nothing
+
+-- Counts multiply through nesting, and the product has a ceiling of its own.
+weigh :: Int -> Pat -> Either Refused ()
+weigh room node = case node of
+  PRepeat inner low high
+    | room < most -> refused ("counts that multiply past " ++ show maxcount) 0
+    | otherwise -> weigh (if 0 < most then room `div` most else room) inner
+    where
+      most = fromMaybe low high
+  PGroup inner -> weigh room inner
+  PSeq nodes -> mapM_ (weigh room) nodes
+  PAlt nodes -> mapM_ (weigh room) nodes
+  _ -> Right ()
+
+-- The tree of a source given as units, or what is outside the subset.
+readunits :: [Int] -> Either Refused Pat
+readunits unitlist = case lonehalf 0 unitlist of
+  Just at -> refused "half of a character past the BMP" at
+  Nothing
+    | null unitlist -> refused "an empty pattern" 0
+    | otherwise -> parsealt 0 0 >>= whole
   where
-    greedy inner low high ('?' : rest) = Just (RRepeat inner low high False, rest)
-    greedy inner low high rest = Just (RRepeat inner low high True, rest)
+    size = length unitlist
+    src = listArray (0, size - 1) unitlist :: Array Int Int
 
-parseCount :: String -> Maybe (Int, Maybe Int, String)
-parseCount ('{' : rest) =
-  let (lowtext, afterlow) = span isDigit rest
-   in if null lowtext
-        then Nothing
-        else case afterlow of
-          '}' : more -> Just (read lowtext, Just (read lowtext), more)
-          ',' : more ->
-            let (hightext, afterhigh) = span isDigit more
-             in case afterhigh of
-                  '}' : final ->
-                    Just (read lowtext, if null hightext then Nothing else Just (read hightext), final)
-                  _ -> Nothing
-          _ -> Nothing
-parseCount _ = Nothing
+    whole (root, pos)
+      | pos < size = refused "a ) that closes nothing" pos
+      | otherwise = weigh maxcount root >> Right root
 
-parseAtom :: String -> Maybe (Node, String)
-parseAtom [] = Nothing
-parseAtom ('(' : rest) = do
-  let inner = if "?:" `isPrefixOf` rest then drop 2 rest else rest
-  (node, more) <- parseAlt inner
-  case more of
-    ')' : final -> Just (node, final)
-    _ -> Nothing
-parseAtom ('[' : rest) = parseClass rest
-parseAtom ('.' : rest) = Just (RAny, rest)
-parseAtom ('^' : rest) = Just (RStart, rest)
-parseAtom ('$' : rest) = Just (REnd, rest)
-parseAtom ('\\' : escape : rest) = Just (escapeNode escape, rest)
-parseAtom (ch : rest) = Just (RChar ch, rest)
+    unit :: Int -> Int
+    unit at = if at < size then src ! at else -1
 
-escapeNode :: Char -> Node
-escapeNode escape = case escape of
-  'd' -> RClass [IDigit False] False
-  'D' -> RClass [IDigit False] True
-  'w' -> RClass [IWord False] False
-  'W' -> RClass [IWord False] True
-  's' -> RClass [ISpace False] False
-  'S' -> RClass [ISpace False] True
-  'n' -> RChar '\n'
-  'r' -> RChar '\r'
-  't' -> RChar '\t'
-  other -> RChar other
+    is :: Int -> Char -> Bool
+    is at ch = unit at == fromEnum ch
 
-parseClass :: String -> Maybe (Node, String)
-parseClass text =
-  let (negated, rest) = case text of
-        '^' : more -> (True, more)
-        _ -> (False, text)
-   in collect [] True negated rest
+    -- The character at `at` as a sentence names it: both halves of one past the BMP.
+    named :: Int -> String
+    named at
+      | ishigh (unit at) = [toEnum (0x10000 + (unit at - 0xD800) * 0x400 + (unit (at + 1) - 0xDC00))]
+      | otherwise = [toEnum (unit at)]
+
+    -- The value of `count` hex digits at `at`, or -1.
+    hexval :: Int -> Int -> Int
+    hexval at count = digits 0 0
+      where
+        digits step value
+          | step == count = value
+          | 0x30 <= code && code <= 0x39 = digits (step + 1) (value * 16 + code - 0x30)
+          | 0x41 <= code && code <= 0x46 = digits (step + 1) (value * 16 + code - 0x37)
+          | 0x61 <= code && code <= 0x66 = digits (step + 1) (value * 16 + code - 0x57)
+          | otherwise = -1
+          where
+            code = unit (at + step)
+
+    -- One escaped character, read from just past its backslash: its unit and
+    -- the index after it. The unit is -1 where the escape names a set or an
+    -- assertion, and the index is then that of its letter.
+    escaped :: Bool -> Int -> Either Refused (Int, Int)
+    escaped inclass pos
+      | size <= pos = refused "a backslash at the end" at
+      | is pos 't' = Right (0x09, pos + 1)
+      | is pos 'n' = Right (0x0A, pos + 1)
+      | is pos 'v' = Right (0x0B, pos + 1)
+      | is pos 'f' = Right (0x0C, pos + 1)
+      | is pos 'r' = Right (0x0D, pos + 1)
+      | is pos 'x' && hex2 < 0 = refused "\\x without two hex digits" at
+      | is pos 'x' = Right (hex2, pos + 3)
+      | is pos 'u' && hex4 < 0 = refused "\\u without four hex digits" at
+      | is pos 'u' && (ishigh hex4 || islow hex4) = refused "half of a character past the BMP" at
+      | is pos 'u' = Right (hex4, pos + 5)
+      | isunitof syntaxchars name || (inclass && is pos '-') = Right (name, pos + 1)
+      | isunitof "dDwWsS" name = Right (-1, pos)
+      | not inclass && (is pos 'b' || is pos 'B') = Right (-1, pos)
+      | inclass && is pos 'b' = Right (0x08, pos + 1)
+      | otherwise = refused ("the escape \\" ++ named pos) at
+      where
+        at = pos - 1
+        name = unit pos
+        hex2 = hexval (pos + 1) 2
+        hex4 = hexval (pos + 1) 4
+
+    -- A class, whose [ is at `opened`.
+    parseclass :: Int -> Either Refused (Pat, Int)
+    parseclass opened
+      | is start ']' = refused "a class with no member, or with ] as its first" opened
+      | otherwise = members True start []
+      where
+        negated = is (opened + 1) '^'
+        start = if negated then opened + 2 else opened + 1
+
+        unended :: Either Refused a
+        unended = refused "a class that does not end" opened
+
+        -- One member: its unit and no ranges, or -1 and the ranges of a set,
+        -- with the index after it.
+        member :: Int -> Either Refused (Int, Ranges, Int)
+        member at
+          | size <= at = unended
+          | is at '[' = refused "a [ in a class (write \\[)" at
+          | ishigh (unit at) = refused "a character past the BMP in a class" at
+          | not (is at '\\') = Right (unit at, [], at + 1)
+          | otherwise = escaped True (at + 1) >>= \(value, next) ->
+              if 0 <= value
+                then Right (value, [], next)
+                else Right (-1, ranged (setof (unit next)), next + 1)
+
+        ranged (set, outside) = if outside then complement set else set
+
+        members :: Bool -> Int -> Ranges -> Either Refused (Pat, Int)
+        members first pos ranges
+          | is pos ']' = Right (PClass (reverse ranges) negated, pos + 1)
+          | size <= pos = unended
+          -- A hyphen stands for itself only as the first member or the last.
+          | is pos '-' && (first || is (pos + 1) ']') = members False (pos + 1) ((0x2D, 0x2D) : ranges)
+          | is pos '-' =
+              refused "a hyphen in a class that is neither first, last nor between two characters" pos
+          | otherwise = member pos >>= \(from, set, next) ->
+              if is next '-' && not (is (next + 1) ']')
+                then range pos from (next + 1) ranges
+                else members False next (if 0 <= from then (from, from) : ranges else reverse set ++ ranges)
+
+        -- A range that began at `at` with `from`, and whose other end is at `toat`.
+        range :: Int -> Int -> Int -> Ranges -> Either Refused (Pat, Int)
+        range at from toat ranges
+          | from < 0 = refused "a range from a class escape" at
+          | size <= toat = unended
+          | is toat '-' = refused "a range to an unescaped hyphen" toat
+          | otherwise = member toat >>= ended
+          where
+            ended (upto, _, next)
+              | upto < 0 = refused "a range to a class escape" toat
+              | upto < from = refused "a range out of order" at
+              -- The next character starts a new member, so a hyphen there would be a third end.
+              | is next '-' && not (is (next + 1) ']') = refused "a hyphen after a range" next
+              | otherwise = members False next ((from, upto) : ranges)
+
+    -- A count, whose { is at `at`: {m}, {m,} or {m,n}, digits only.
+    parsecount :: Int -> Either Refused ((Int, Maybe Int), Int)
+    parsecount at = number (at + 1) >>= lower
+      where
+        past, nocount :: Either Refused a
+        past = refused ("a count past " ++ show maxcount) at
+        nocount = refused "a { that opens no count (write \\{)" at
+
+        -- No more than four digits are read, so the value fits any Int.
+        number :: Int -> Either Refused (Int, Int)
+        number start = digits start 0
+          where
+            digits scan value
+              | code < 0x30 || 0x39 < code = Right (if scan == start then -1 else value, scan)
+              | 4 <= scan - start = past
+              | otherwise = digits (scan + 1) (value * 10 + code - 0x30)
+              where
+                code = unit scan
+
+        lower (low, scan)
+          | low < 0 = nocount
+          | not (is scan ',') = closed low (Just low) scan
+          | is (scan + 1) '}' = closed low Nothing (scan + 1)
+          | otherwise = number (scan + 1) >>= upper low
+
+        upper low (high, scan)
+          | high < 0 = nocount
+          | otherwise = closed low (Just high) scan
+
+        closed low high scan
+          | not (is scan '}') = nocount
+          | most < low = refused "a count out of order" at
+          | maxcount < low || maxcount < most = past
+          | otherwise = Right ((low, high), scan + 1)
+          where
+            most = fromMaybe low high
+
+    -- `depth` is how many groups are open.
+    parsealt :: Int -> Int -> Either Refused (Pat, Int)
+    parsealt depth start = parseseq depth start >>= branches []
+      where
+        branches sofar (branch, pos)
+          | is pos '|' = parseseq depth (pos + 1) >>= branches (branch : sofar)
+          | null sofar = Right (branch, pos)
+          | otherwise = Right (PAlt (reverse (branch : sofar)), pos)
+
+    parseseq :: Int -> Int -> Either Refused (Pat, Int)
+    parseseq depth = terms []
+      where
+        terms sofar pos
+          | pos < size && not (is pos '|') && not (is pos ')') =
+              parseterm depth pos >>= \(term, next) -> terms (term : sofar) next
+          | otherwise = Right (PSeq (reverse sofar), pos)
+
+    parseterm :: Int -> Int -> Either Refused (Pat, Int)
+    parseterm depth start = parseatom depth start >>= quantified
+      where
+        quantified (atom, at)
+          | is at '*' = repeated atom at ((0, Nothing), at + 1)
+          | is at '+' = repeated atom at ((1, Nothing), at + 1)
+          | is at '?' = repeated atom at ((0, Just 1), at + 1)
+          | is at '{' = parsecount at >>= repeated atom at
+          | otherwise = Right (atom, at)
+
+        repeated atom at ((low, high), next)
+          | isassertion atom = refused "a quantifier on an assertion" at
+          | is next '?' = refused "a lazy quantifier (the greedy one matches the same texts)" next
+          | is next '*' || is next '+' || is next '{' = refused "a quantifier on a quantifier" next
+          | otherwise = Right (PRepeat atom low high, next)
+
+        isassertion atom = case atom of
+          PStart -> True
+          PEnd -> True
+          PBoundary _ -> True
+          _ -> False
+
+    parseatom :: Int -> Int -> Either Refused (Pat, Int)
+    parseatom depth at
+      | is at '(' && is (at + 1) '?' && not (is (at + 2) ':') =
+          refused "a group that opens with (? and is not (?:" at
+      | is at '(' && maxdepth <= depth = refused ("groups nested past " ++ show maxdepth) at
+      | is at '(' = parsealt (depth + 1) (if is (at + 1) '?' then at + 3 else at + 1) >>= closed
+      | is at '[' = parseclass at
+      | is at '.' = Right (PClass lineends True, at + 1)
+      | is at '^' = Right (PStart, at + 1)
+      | is at '$' = Right (PEnd, at + 1)
+      | is at '\\' = escaped False (at + 1) >>= escape
+      | is at '*' || is at '+' || is at '?' = refused "a quantifier with nothing to repeat" at
+      | is at '{' = refused "a { with nothing to repeat (write \\{)" at
+      | is at '}' || is at ']' =
+          refused ("a " ++ named at ++ " that closes nothing (write it with a backslash)") at
+      | not (ishigh (unit at)) = Right (PChar (unit at), at + 1)
+      -- Its two units, in order. A quantifier here would repeat the second alone.
+      | isunitof "*+?{" (unit (at + 2)) =
+          refused "a quantifier on a character past the BMP (group it)" (at + 2)
+      | otherwise = Right (PSeq [PChar (unit at), PChar (unit (at + 1))], at + 2)
+      where
+        closed (inner, pos)
+          | is pos ')' = Right (PGroup inner, pos + 1)
+          | otherwise = refused "a group that does not close" at
+
+        escape (value, pos)
+          | 0 <= value = Right (PChar value, pos)
+          | is pos 'b' || is pos 'B' = Right (PBoundary (is pos 'B'), pos + 1)
+          | otherwise = Right (uncurry PClass (setof (unit pos)), pos + 1)
+
+-- The tree of a source, or the sentence that says why it is outside the subset.
+readpattern :: String -> Either String Pat
+readpattern source = case readunits (units source) of
+  Right root -> Right root
+  Left (what, at) ->
+    Left ("pattern outside the subset: " ++ what ++ " at " ++ show at ++ ": /" ++ source ++ "/")
+
+-- | Nothing when the source is in the pattern subset, otherwise one
+-- sentence that says why not.
+checkpattern :: String -> Maybe String
+checkpattern source = either Just (const Nothing) (readpattern source)
+
+data Step
+  = SChar Int
+  | SClass Ranges Bool
+  | SStart
+  | SEnd
+  | SBoundary Bool
+  | SSplit Int Int
+  | SJump Int
+  | SMatch
+
+-- | The tree as a flat array of steps. A count is written out turn by turn.
+compile :: Pat -> Array Int Step
+compile root = listArray (0, count) (reverse (SMatch : written))
   where
-    collect _ _ _ [] = Nothing
-    collect acc first negated (']' : rest)
-      | not first = Just (RClass (reverse acc) negated, rest)
-      | otherwise = collect (IChar ']' : acc) False negated rest
-    collect acc _ negated ('\\' : escape : rest) =
-      collect (classEscape escape : acc) False negated rest
-    collect acc _ negated (from : '-' : to : rest)
-      | ']' /= to = collect (IRange from to : acc) False negated rest
-    collect acc _ negated (ch : rest) = collect (IChar ch : acc) False negated rest
+    (count, written) = build root 0 []
 
-    classEscape escape = case escape of
-      'd' -> IDigit False
-      'w' -> IWord False
-      's' -> ISpace False
-      'n' -> IChar '\n'
-      'r' -> IChar '\r'
-      't' -> IChar '\t'
-      other -> IChar other
+    -- The steps of a node go before `sofar`, which is in reverse, and are
+    -- numbered from `at`: the answer starts with the number after them. A
+    -- split or a jump names a step that is not written yet, so its target is
+    -- bound lazily, and no step is read before all of them are written.
+    build :: Pat -> Int -> [Step] -> (Int, [Step])
+    build node at sofar = at `seq` case node of
+      PChar unit -> (at + 1, SChar unit : sofar)
+      PClass ranges negated -> (at + 1, SClass ranges negated : sofar)
+      PStart -> (at + 1, SStart : sofar)
+      PEnd -> (at + 1, SEnd : sofar)
+      PBoundary negated -> (at + 1, SBoundary negated : sofar)
+      PGroup inner -> build inner at sofar
+      PSeq nodes -> buildall nodes at sofar
+      PAlt branches ->
+        let (end, out) = choose branches at sofar
+            choose [] next steps = (next, steps)
+            choose [final] next steps = build final next steps
+            choose (branch : rest) next steps =
+              let (jump, inner) = build branch (next + 1) (SSplit (next + 1) (jump + 1) : steps)
+               in choose rest (jump + 1) (SJump end : inner)
+         in (end, out)
+      PRepeat inner low Nothing ->
+        let (split, must) = buildall (replicate low inner) at sofar
+            (jump, body) = build inner (split + 1) (SSplit (split + 1) (jump + 1) : must)
+         in (jump + 1, SJump split : body)
+      PRepeat inner low (Just most) ->
+        let (end, out) = uncurry (may (most - low)) (buildall (replicate low inner) at sofar)
+            may :: Int -> Int -> [Step] -> (Int, [Step])
+            may left next steps
+              | left <= 0 = (next, steps)
+              | otherwise = uncurry (may (left - 1)) (build inner (next + 1) (SSplit (next + 1) end : steps))
+         in (end, out)
 
-isWordChar :: Char -> Bool
-isWordChar ch = (isAscii ch && isAlphaNum ch) || '_' == ch
+    buildall :: [Pat] -> Int -> [Step] -> (Int, [Step])
+    buildall nodes at sofar = foldl' (\(next, steps) node -> build node next steps) (at, sofar) nodes
 
-classMatch :: [ClassItem] -> Bool -> Char -> Bool
-classMatch items negated ch = hit /= negated
+-- | Is the compiled pattern found anywhere in the units of a text? They
+-- are read once, left to right, holding the steps that are live.
+runsteps :: Array Int Step -> [Int] -> Bool
+runsteps prog subject = runST (newSTArray (bounds prog) (-1) >>= \mark -> scan mark 0 (-1) subject [])
   where
-    hit = any check items
-    check item = case item of
-      IChar want -> ch == want
-      IRange from to -> from <= ch && ch <= to
-      IDigit invert -> isDigit ch /= invert
-      IWord invert -> isWordChar ch /= invert
-      ISpace invert -> isSpace ch /= invert
+    -- One position of a text: `before` is the unit before it and `rest` the
+    -- units from it on. The steps on `stack` become live there, with those
+    -- they lead to that take no character: Nothing once the match step is
+    -- one of them. A step is marked with the position it was last added at.
+    add :: STArray s Int Int -> Int -> Int -> [Int] -> [Int] -> [Int] -> ST s (Maybe [Int])
+    add mark pos before rest = follow
+      where
+        atend = null rest
+        wordafter = case rest of
+          unit : _ -> inranges wordset unit
+          [] -> False
+        atedge = inranges wordset before /= wordafter
 
-matchNode :: Node -> String -> Int -> Int -> (Int -> Bool) -> Bool
-matchNode node text len pos cont = case node of
-  RChar want -> pos < len && (text !! pos) == want && cont (pos + 1)
-  RAny -> pos < len && cont (pos + 1)
-  RClass items negated -> pos < len && classMatch items negated (text !! pos) && cont (pos + 1)
-  RStart -> 0 == pos && cont pos
-  REnd -> len == pos && cont pos
-  RSeq nodes -> matchSeq nodes text len pos cont
-  RAlt branches -> any (\branch -> matchNode branch text len pos cont) branches
-  RRepeat inner low high greedy -> matchRepeat inner low high greedy 0 text len pos cont
+        follow stack live = case stack of
+          [] -> pure (Just live)
+          pc : more ->
+            readSTArray mark pc >>= \seen ->
+              if seen == pos
+                then follow more live
+                else
+                  writeSTArray mark pc pos >> case prog ! pc of
+                    SJump target -> follow (target : more) live
+                    SSplit next other -> follow (next : other : more) live
+                    SStart -> follow (if pos == 0 then pc + 1 : more else more) live
+                    SEnd -> follow (if atend then pc + 1 : more else more) live
+                    SBoundary negated -> follow (if atedge /= negated then pc + 1 : more else more) live
+                    SMatch -> pure Nothing
+                    _ -> follow more (pc : live)
 
-matchSeq :: [Node] -> String -> Int -> Int -> (Int -> Bool) -> Bool
-matchSeq [] _ _ pos cont = cont pos
-matchSeq (node : rest) text len pos cont =
-  matchNode node text len pos (\next -> matchSeq rest text len next cont)
+    -- A new thread at every position: the pattern may be found anywhere.
+    scan :: STArray s Int Int -> Int -> Int -> [Int] -> [Int] -> ST s Bool
+    scan mark pos before rest live =
+      add mark pos before rest [0] live >>= \started -> case (started, rest) of
+        (Nothing, _) -> pure True
+        (Just _, []) -> pure False
+        (Just now, unit : more) ->
+          advance (add mark (pos + 1) unit more) unit now [] >>= \moved -> case moved of
+            Nothing -> pure True
+            Just next -> scan mark (pos + 1) unit more next
 
-matchRepeat :: Node -> Int -> Maybe Int -> Bool -> Int -> String -> Int -> Int -> (Int -> Bool) -> Bool
-matchRepeat inner low high greedy count text len pos cont =
-  if greedy then takemore || stopnow else stopnow || takemore
-  where
-    canmore = maybe True (count <) high
+    -- Each live step that takes the unit makes the step after it live at the next position.
+    advance :: ([Int] -> [Int] -> ST s (Maybe [Int])) -> Int -> [Int] -> [Int] -> ST s (Maybe [Int])
+    advance addnext unit live next = case live of
+      [] -> pure (Just next)
+      pc : more
+        | takes (prog ! pc) unit ->
+            addnext [pc + 1] next >>= maybe (pure Nothing) (advance addnext unit more)
+        | otherwise -> advance addnext unit more next
 
-    takemore =
-      canmore
-        && matchNode
-          inner
-          text
-          len
-          pos
-          -- A zero-width repeat would loop forever.
-          (\next -> next > pos && matchRepeat inner low high greedy (count + 1) text len next cont)
+    takes :: Step -> Int -> Bool
+    takes step unit = case step of
+      SChar want -> unit == want
+      SClass ranges negated -> inranges ranges unit /= negated
+      _ -> False
 
-    stopnow = count >= low && cont pos
-
--- | Is the pattern found anywhere in the text?
+-- | Is the pattern found anywhere in the text? No for a source outside the subset.
 regexFind :: String -> String -> Bool
-regexFind pattern text = case regexParse pattern of
-  Nothing -> False
-  Just root -> any (\start -> matchNode root text len start (const True)) [0 .. len]
-  where
-    len = length text
+regexFind pattern text = case readpattern pattern of
+  Right root -> runsteps (compile root) (units text)
+  Left _ -> False
 
 -- ---- runner ----------------------------------------------------------
 
@@ -923,25 +1210,39 @@ errify message = JMap [("name", Str "Error"), ("message", Str message)]
 errmessage :: SomeException -> String
 errmessage = displayException
 
--- | Match one leaf: \/regex\/ or case-insensitive substring for strings.
-matchval :: Json -> Json -> Bool
-matchval check base
-  | deepequal check base = True
-  | isnone want = isnone base || asstr base == Just nullmark
+-- The source of a want that has the form of a pattern: a slash at each
+-- end, a character or more between them, and no line end among those.
+sourceof :: String -> Maybe String
+sourceof ('/' : rest@(_ : _ : _))
+  | '/' == last rest && not (any (`elem` "\n\r\x2028\x2029") source) = Just source
+  where
+    source = init rest
+sourceof _ = Nothing
+
+-- Whether the want is found in the value, or the gate's sentence for a
+-- pattern outside the subset.
+matchleaf :: Json -> Json -> Either String Bool
+matchleaf check base
+  | deepequal check base = Right True
+  | isnone want = Right (isnone base || asstr base == Just nullmark)
   | otherwise = case asstr want of
       -- An empty want is not a wildcard: the empty string is a substring of
       -- everything, so `match:{out:""}` (or `err:""`) would accept any value.
-      Just "" -> asstr base == Just ""
-      Just text ->
-        let basestr = stringify base
-         in if length text > 2 && "/" `isPrefixOf` text && "/" == [last text]
-              then regexFind (init (drop 1 text)) basestr
-              else map toLower text `isInfixOf` map toLower basestr
-      Nothing -> deepequal want base
+      Just "" -> Right (asstr base == Just "")
+      Just text -> case sourceof text of
+        Just source -> fmap (\root -> runsteps (compile root) (units basestr)) (readpattern source)
+        Nothing -> Right (map toLower text `isInfixOf` map toLower basestr)
+      Nothing -> Right (deepequal want base)
   where
+    basestr = stringify base
     want = case asstr check of
       Just text | text == undefmark || text == nullmark -> Null
       _ -> check
+
+-- | Match one leaf: \/pattern\/ or case-insensitive substring for strings.
+-- A pattern outside the subset is found in nothing: 'checkpattern' says why.
+matchval :: Json -> Json -> Bool
+matchval check base = either (const False) id (matchleaf check base)
 
 -- | Convert NULLMARK sentinels back into real nulls.
 nullmodifier :: Json -> Json
@@ -980,6 +1281,12 @@ failure label index entry reason expected actual =
         ++ "\n  entry:    "
         ++ stringify (entrysummary entry)
     )
+
+-- The runner's own use of a want: a pattern the gate refuses fails the entry.
+wantfound :: String -> Int -> Json -> Json -> Json -> IO Bool
+wantfound label index entry check base = case matchleaf check base of
+  Left sentence -> throwIO (failure label index entry sentence Nothing Nothing)
+  Right verdict -> pure verdict
 
 -- Check that every leaf of `check` is present, and matches, in `base`.
 matchcheck :: String -> Int -> Json -> Json -> Json -> [String] -> IO ()
@@ -1032,8 +1339,9 @@ matchcheck label index entry check base path = case check of
       -- leaf against an absent value must fail, not substring-match
       -- "undefined".
       | isabsent baseval = bad "match failed at " (stringify leaf) "absent"
-      | matchval leaf baseval = pure ()
-      | otherwise = bad "match failed at " (stringify leaf) (stringify baseval)
+      | otherwise = do
+          matched <- wantfound label index entry leaf baseval
+          if matched then pure () else bad "match failed at " (stringify leaf) (stringify baseval)
 
 checkresult :: String -> Int -> Json -> [Json] -> Json -> IO ()
 checkresult label index entry args res = do
@@ -1101,7 +1409,9 @@ handleerror label index entry message provider = do
             Bool True -> True
             _ -> False
 
-      if istrue || matchval entryerr (Str message)
+      matched <- if istrue then pure True else wantfound label index entry entryerr (Str message)
+
+      if matched
         then do
           let check = jget entry "match"
           if not (isnone check)

@@ -13,13 +13,15 @@ module Main (main) where
 import Control.Exception (SomeException, finally, fromException, throw, throwIO, try)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
+import Data.Maybe (fromMaybe)
 import Fib
 import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 import GHC.IO.Encoding (getLocaleEncoding, mkTextEncoding, setLocaleEncoding)
 import Omni
+import System.CPUTime (getCPUTime)
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
-import System.IO (IOMode (ReadMode), hFlush, stdout, withFile)
+import System.IO (IOMode (ReadMode), hFlush, hGetEncoding, hSetEncoding, stderr, stdout, utf8, withFile)
 
 -- Find the shared spec directory by walking up from the working directory.
 specfile :: String -> IO String
@@ -834,11 +836,285 @@ allReportsEvery = do
       )
   refuses
     (rungwith pack defaultRunFlags {flagAll = True} fibsub)
-    "^omni: fib: 2 of 3 entries failed\n.*fib\\[0\\]: result mismatch.*fib\\[2\\]: result mismatch"
+    "^omni: fib: 2 of 3 entries failed\n[\\s\\S]*fib\\[0\\]: result mismatch[\\s\\S]*fib\\[2\\]: result mismatch"
   refuses (rung pack fibsub) "^omni: fib\\[0\\]: result mismatch"
+
+-- ---- the pattern subset (spec/ext.json, section pattern) --------------
+
+matchvalsub :: Subject
+matchvalsub args = case args of
+  [want, value] -> pure (Bool (matchval want value))
+  _ -> throwIO (OmniError "omni: matchval takes a want and a value")
+
+checkpatternsub :: Subject
+checkpatternsub args = case args of
+  [Str source] -> pure (Str (fromMaybe "" (checkpattern source)))
+  _ -> throwIO (OmniError "omni: checkpattern takes one text")
+
+-- The pattern pins reach matchval and checkpattern through these subjects,
+-- which count their calls so that the suite can tell a skipped entry.
+patternprovider :: IORef Int -> Provider
+patternprovider calls = emptyProvider {providerSubject = Just resolve}
+  where
+    resolve name = case name of
+      "matchval" -> Just (counted matchvalsub)
+      "checkpattern" -> Just (counted checkpatternsub)
+      _ -> Nothing
+
+    counted subject args = modifyIORef' calls (+ 1) >> subject args
+
+-- How many entries of a spec name one of the two subjects.
+patternentries :: Json -> Int
+patternentries value = case value of
+  JList entries -> sum (map patternentries entries)
+  JMap entries -> own (lookup "fn" entries) + sum (map (patternentries . snd) entries)
+  _ -> 0
+  where
+    own fn = case fn of
+      Just (Str "matchval") -> 1
+      Just (Str "checkpattern") -> 1
+      _ -> 0
+
+patternPins :: IO ()
+patternPins = do
+  spec <- specfile "ext.json" >>= loadspec
+  calls <- newIORef 0
+  pack <- makeRunnerSpec spec (patternprovider calls) "pattern"
+  mapM_ (\name -> runset pack (packSet pack name) Nothing) (groups (packSpec pack))
+  ran <- readIORef calls
+  let entries = patternentries spec
+  expect (0 < entries && ran == entries) (show ran ++ " of " ++ show entries ++ " pattern entries ran")
+  where
+    groups section = case section of
+      JMap entries -> map fst entries
+      _ -> []
+
+outside, lazyat, nocountat :: String
+outside = "pattern outside the subset: "
+lazyat = outside ++ "a lazy quantifier (the greedy one matches the same texts) at "
+nocountat = outside ++ "a { that opens no count (write \\{) at "
+
+-- A text is reported as Haskell writes it, so a failure holds ASCII alone.
+same :: String -> String -> IO ()
+same want got = expect (want == got) ("expected " ++ show want ++ ", got " ++ show got)
+
+said :: String -> String
+said source = fromMaybe "nothing" (checkpattern source)
+
+omnimessage :: IO () -> IO String
+omnimessage action = do
+  outcome <- try action
+  case outcome of
+    Left (OmniError message) -> pure message
+    Right () -> throwIO (OmniError "omni: expected a failure")
+
+outsideFailsEntry :: IO ()
+outsideFailsEntry = do
+  pack <-
+    extpack
+      ( v1
+          []
+          [ JMap [("in", Num (-3)), ("err", Str "/index+?/")],
+            JMap [("in", Num 5), ("out", Num 5), ("match", JMap [("out", Str "/5{,2}/")])],
+            JMap [("in", Num 6), ("out", Num 8)]
+          ]
+      )
+  let lazyone =
+        "omni: fib[0]: " ++ lazyat ++ "6: /index+?/\n"
+          ++ "  entry:    {\"err\":\"/index+?/\",\"in\":-3,\"out\":\"__NULL__\"}"
+      nocount =
+        "omni: fib[1]: " ++ nocountat ++ "1: /5{,2}/\n"
+          ++ "  entry:    {\"in\":5,\"match\":{\"out\":\"/5{,2}/\"},\"out\":5}"
+  omnimessage (rungwith pack defaultRunFlags {flagAll = True} fibsub)
+    >>= same ("omni: fib: 2 of 3 entries failed\n" ++ lazyone ++ "\n" ++ nocount)
+  omnimessage (rung pack fibsub) >>= same lazyone
+
+matchvalOutside :: IO ()
+matchvalOutside = do
+  expect (not (matchval (Str "/a+?/") (Str "aa"))) "/a+?/ was found in aa"
+  expect (not (matchval (Str "/a{,3}/") (Str "a{,3}"))) "/a{,3}/ was found in a{,3}"
+  expect (matchval (Str "/a+/") (Str "aa")) "/a+/ was not found in aa"
+
+formBeforeGate :: IO ()
+formBeforeGate =
+  mapM_
+    ( \(want, text) ->
+        expect (matchval (Str want) (Str text)) (show want ++ " was not found in " ++ show text)
+    )
+    [ ("/a+?/", "/a+?/"),
+      ("a+?", "xA+?x"),
+      ("/a\n+?/", "x/A\n+?/x"),
+      ("/a\r+?/", "x/A\r+?/x"),
+      ("/a\x2028+?/", "x/A\x2028+?/x"),
+      ("/a\x2029+?/", "x/A\x2029+?/x"),
+      ("//", "a//b")
+    ]
+
+checkpatternSays :: IO ()
+checkpatternSays = do
+  same "nothing" (said "a+")
+  same (lazyat ++ "2: /a+?/") (said "a+?")
+  same (outside ++ "an empty pattern at 0: //") (said "")
+
+regexFindOutside :: IO ()
+regexFindOutside = do
+  expect (regexFind "a+" "caab") "a+ was not found in caab"
+  expect (not (regexFind "a+" "cb")) "a+ was found in cb"
+  expect (not (regexFind "a+?" "caab")) "a+? was found in caab"
+  expect (not (regexFind "" "")) "an empty source was found"
+
+gateEdges :: IO ()
+gateEdges = do
+  mapM_
+    ( \(source, want) ->
+        expect (want == said source) (take 40 (show source) ++ " gave " ++ take 160 (show (said source)))
+    )
+    [ taken "a{0999}",
+      taken "a{1000}",
+      taken "a{0,1000}",
+      taken "a{1000,}",
+      refused past "a{1001}",
+      refused past "a{01000}",
+      refused past "a{1000,1001}",
+      refused past "a{4294967297}",
+      refused past ("a{" ++ show (maxBound :: Int) ++ "}"),
+      refused past ("a{" ++ show (toInteger (maxBound :: Int) + 1) ++ "}"),
+      refused past "a{9223372036854775807}",
+      refused past "a{9223372036854775808}",
+      refused past "a{18446744073709551617}",
+      refused past "a{99999999999999999999}",
+      refused (outside ++ "a count out of order at 1: ") "a{2,1}",
+      taken "((a{10}){10}){10}",
+      taken "(a{0}){1000}",
+      taken "(a{1000}){0}",
+      taken "(a?){1000}",
+      taken "(a{1000})*",
+      refused heavy "((a{10}){10}){11}",
+      refused heavy "(a{2}){501}",
+      taken (nest "(" 50),
+      taken (nest "(?:" 50),
+      refused (outside ++ "groups nested past 50 at 50: ") (nest "(" 51),
+      refused (lazyat ++ "70001: ") (long ++ "+?"),
+      taken (long ++ "b"),
+      taken "\\xff",
+      taken "\\uffff",
+      taken "\\u0000",
+      taken "[\\x00-\\uffff]",
+      taken "\\ud7ff\\ue000"
+    ]
+  expect (matchval (Str "/^a{1000}$/") (Str thousand)) "a thousand of a"
+  expect (not (matchval (Str "/^a{1000}$/") (Str (drop 1 thousand)))) "one short of a thousand"
+  expect (not (matchval (Str "/^a{1000}$/") (Str ('a' : thousand)))) "one past a thousand"
+  expect (matchval (Str "/^((a{10}){10}){10}$/") (Str thousand)) "counts that multiply to a thousand"
+  where
+    past = outside ++ "a count past 1000 at 1: "
+    heavy = outside ++ "counts that multiply past 1000 at 0: "
+    nest opening depth = concat (replicate depth opening) ++ "a" ++ replicate depth ')'
+    long = replicate 70000 'a'
+    thousand = replicate 1000 'a'
+    taken source = (source, "nothing")
+    refused lead source = (source, lead ++ "/" ++ source ++ "/")
+
+-- A matcher that tries again from each failure, or calls itself once a
+-- unit, does not end on this text. One pass takes a few seconds.
+longbound :: Integer
+longbound = 60
+
+longText :: IO ()
+longText = do
+  start <- getCPUTime
+  mapM_
+    (\(want, found) -> expect (matchval (Str want) text == found) (want ++ " on the long text"))
+    [ ("/^a.*b$/", True),
+      ("/(a|x)*b/", True),
+      ("/^[^b]*b$/", True),
+      ("/^(ax*)+b$/", True),
+      ("/^a(x|y)*b$/", True),
+      ("/\\d/", False),
+      ("/^a[\\s\\S]*b$/", True),
+      ("/^a.*c$/", False)
+    ]
+  end <- getCPUTime
+  let took = (end - start) `div` 1000000000
+  expect
+    (took <= longbound * 1000)
+    (show took ++ " ms of processor time, past the " ++ show longbound ++ " s allowed")
+  where
+    text = Str ("a" ++ replicate 1000000 'x' ++ "b")
+
+-- A String can hold half of a character past the BMP, and the two halves
+-- of one as two Chars: both are the units a JavaScript string would hold.
+halves :: IO ()
+halves = do
+  mapM_
+    ( \(want, text, found) ->
+        expect (matchval (Str want) (Str text) == found) (show want ++ " on " ++ show text)
+    )
+    [ ("/^.$/", [high], True),
+      ("/^.$/", [low], True),
+      ("/^..$/", [high, low], True),
+      ("/^..$/", "\x1F600", True),
+      ("/^.$/", [high, low], False),
+      ("/^.$/", "\x1F600", False),
+      ("/^..$/", [low, high], True),
+      ("/^[^a]$/", [high], True),
+      ("/^\\W$/", [low], True),
+      ("/^\\w$/", [low], False),
+      ("/^\\S$/", [high], True),
+      ("/a.b/", ['a', high, 'b'], True),
+      ("/^a.b$/", ['a', high, low, 'b'], False),
+      ("/^a.b$/", "a\x1F600\&b", False),
+      ("/\\bx/", [high, 'x'], True),
+      ("/^\\D\\D$/", [low, low], True),
+      ("/^\x1F600$/", [high, low], True),
+      (['/', '^', high, low, '$', '/'], "\x1F600", True),
+      ("x", [high, 'X', low], True),
+      ([high], [high], True),
+      ([high], ['a', high, 'b'], True),
+      (['/', high, '/'], ['a', high], False)
+    ]
+  mapM_
+    (\(source, want) -> expect (want == said source) (show source ++ " gave " ++ show (said source)))
+    [ refused (half ++ "0: ") [high],
+      refused (half ++ "0: ") [low],
+      refused (half ++ "1: ") ['a', low],
+      refused (half ++ "0: ") [low, high],
+      refused (half ++ "1: ") ['\\', high],
+      refused (half ++ "1: ") ['[', high, ']'],
+      refused (half ++ "1: ") ['a', high, '+'],
+      taken ("(?:" ++ [high, low] ++ ")+"),
+      taken "(?:\x1F600)+",
+      refused (outside ++ "a quantifier on a character past the BMP (group it) at 2: ") [high, low, '+'],
+      refused (outside ++ "a quantifier on a character past the BMP (group it) at 2: ") "\x1F600+",
+      refused (outside ++ "a character past the BMP in a class at 1: ") ['[', high, low, ']'],
+      refused (outside ++ "a character past the BMP in a class at 1: ") "[\x1F600]",
+      refused (outside ++ "the escape \\\x1F600 at 0: ") ['\\', high, low],
+      refused (half ++ "0: ") "\\ud83d",
+      refused (half ++ "0: ") "\\ud83d\\ude00"
+    ]
+  where
+    high = '\xD83D'
+    low = '\xDE00'
+    half = outside ++ "half of a character past the BMP at "
+    taken source = (source, "nothing")
+    refused lead source = (source, lead ++ "/" ++ source ++ "/")
+
+keyOrder :: IO ()
+keyOrder =
+  same
+    "{\"10\":5,\"9\":6,\"Z\":9,\"a\":2,\"b\":1,\"e\x301\":8,\"\xE9\":7,\"\x1F600\":4,\"\xFFEE\":3}"
+    (jsonstr (JMap (zip ["b", "a", "\xFFEE", "\x1F600", "10", "9", "\xE9", "e\x301", "Z"] (map Num [1 ..]))))
+
+-- The report of a failed entry holds the entry's own text, which the
+-- encoding of the locale may be unable to write.
+reportIsUtf8 :: IO ()
+reportIsUtf8 = mapM_ (\handle -> hGetEncoding handle >>= same "Just UTF-8" . show) [stdout, stderr]
 
 main :: IO ()
 main = do
+  hSetEncoding stdout utf8
+  hSetEncoding stderr utf8
+
   args <- getArgs
   let only = case args of
         (first : _) -> Just first
@@ -920,6 +1196,18 @@ main = do
   run "fn needs no default subject, but an entry without fn does" fnNeedsNoDefault
   run "a wait is found by an id the entry owns, never an inherited one" waitOwnId
   run "all reports every failure at once" allReportsEvery
+
+  run "pattern" patternPins
+  run "a want outside the subset fails its entry, with the gate's sentence" outsideFailsEntry
+  run "matchval answers no for a pattern outside the subset" matchvalOutside
+  run "equality and the form of a want come before the gate" formBeforeGate
+  run "checkpattern answers with nothing or one sentence" checkpatternSays
+  run "regexFind answers no for a source outside the subset" regexFindOutside
+  run "the gate holds at the edges of a count, a depth and a length" gateEdges
+  run "a text of a million units is matched in one pass" longText
+  run "half of a character past the BMP is a unit of a text, and refused in a pattern" halves
+  run "jsonstr: the keys of a map built in code go by UTF-16 unit" keyOrder
+  run "a report is written as UTF-8 whatever the locale" reportIsUtf8
 
   passed <- readIORef passcount
   failed <- readIORef failcount
