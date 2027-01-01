@@ -551,6 +551,38 @@ defmodule OmniTest do
     end
   end
 
+  # A pattern, a text it matches and a text it does not. The texts are
+  # binaries, spelled with Elixir's escapes: a character past ASCII is its
+  # UTF-8 bytes here, as it is however a spec file spells it, and the engine
+  # matches by the byte.
+  def pattern_classes do
+    for {pattern, matched, unmatched} <- [
+          {"\\w", "e", "\u00e9"},
+          {"^\\W+$", "\u00e9", "e"},
+          {"[\\w]", "e", "\u00e9"},
+          {"^[^\\w]+$", "\u00e9", "e"},
+          {"^[\\W]+$", "\u00e9", "e"},
+          {"[^\\W]", "e", "\u00e9"},
+          {"^[\\w.-]+$", "a.b-c", "\u00e9"},
+          {"e\\w", "ee", "e\u0301"},
+          {"t\\b", "\u00e9t\u00e9", "ta"},
+          {"\\bt", "\u00e9t\u00e9", "at"},
+          {"\\Bt", "at", "\u00e9t\u00e9"},
+          {"t\\B", "ta", "\u00e9t\u00e9"},
+          # In a class \b is a backspace, and \B has no place inside a character.
+          {"^[\\b]$", "\b", "b"},
+          {"\\W\\B", "\u00e9\u00e9", "\u00e9a"}
+        ] do
+      if not Runner.matchval("/#{pattern}/", matched) do
+        raise "omni: /#{pattern}/ did not match its text"
+      end
+
+      if Runner.matchval("/#{pattern}/", unmatched) do
+        raise "omni: /#{pattern}/ matched the other text"
+      end
+    end
+  end
+
   def deepequal_structural do
     nan_is_unrepresentable()
 
@@ -778,6 +810,13 @@ state =
   OmniTest.testcase(
     "parse: a number is spelled as JSON spells it",
     &OmniTest.number_grammar/0,
+    state
+  )
+
+state =
+  OmniTest.testcase(
+    "match: a pattern's \\w and \\b are ASCII's",
+    &OmniTest.pattern_classes/0,
     state
   )
 

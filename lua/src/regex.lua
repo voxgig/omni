@@ -16,8 +16,14 @@ local M = {}
 
 local parsealt
 
+-- A class is a set of bytes. %w and %s, and `<=` on two strings, follow the
+-- locale the program has adopted.
+local function inrange(ch, from, to)
+  return from:byte() <= ch:byte() and ch:byte() <= to:byte()
+end
+
 local function isdigit(ch)
-  return nil ~= ch and ch:match('^%d$')
+  return nil ~= ch and inrange(ch, '0', '9')
 end
 
 local function escapenode(escape)
@@ -247,7 +253,11 @@ end
 -- ---- matcher ---------------------------------------------------------
 
 local function isword(ch)
-  return nil ~= ch:match('^[%w_]$')
+  return isdigit(ch) or inrange(ch, 'A', 'Z') or inrange(ch, 'a', 'z') or '_' == ch
+end
+
+local function isspace(ch)
+  return ' ' == ch or inrange(ch, '\t', '\r')
 end
 
 local function classmatch(items, negated, ch)
@@ -258,13 +268,13 @@ local function classmatch(items, negated, ch)
     if 'char' == item.kind then
       ok = ch == item.ch
     elseif 'range' == item.kind then
-      ok = item.from <= ch and ch <= item.to
+      ok = inrange(ch, item.from, item.to)
     elseif 'digit' == item.kind then
-      ok = nil ~= ch:match('^%d$')
+      ok = isdigit(ch)
     elseif 'word' == item.kind then
       ok = isword(ch)
     elseif 'space' == item.kind then
-      ok = nil ~= ch:match('^%s$')
+      ok = isspace(ch)
     end
 
     if ok then

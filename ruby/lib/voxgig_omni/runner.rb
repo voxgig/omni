@@ -46,10 +46,45 @@ module VoxgigOmni
 
     # Load a spec: a path to a JSON file, or an already-parsed object.
     def loadspec(specref)
-      return widen(JSON.parse(File.read(specref, encoding: 'UTF-8'))) if specref.is_a?(String)
+      return specref unless specref.is_a?(String)
 
-      specref
+      widen(JSON.parse(File.read(specref, encoding: 'UTF-8'), decimal_class: Nearest))
     end
+
+    # JSON.parse hands this the text of each number that has a fraction or an
+    # exponent. Float() drops the digits of a long fraction past the sixtieth,
+    # which can read a decimal as the double beside the nearest: a long text
+    # is worked out here in whole numbers, a tie going to the even double.
+    module Nearest
+      def self.try_convert(text)
+        return Float(text) if text.length <= 60
+
+        mantissa, exponent = text.downcase.split('e')
+        exponent = exponent.to_i
+        whole, fraction = mantissa.delete('-').split('.')
+        digits = (whole + fraction.to_s).to_i
+        return Float(text) if text.length + 400 < exponent.abs || digits.zero?
+
+        exponent -= fraction.to_s.length
+        top = exponent.negative? ? digits : digits * 10**exponent
+        bottom = exponent.negative? ? 10**-exponent : 1
+        scaled = ->(shift) { shift.negative? ? [top << -shift, bottom] : [top, bottom << shift] }
+        # The quotient has 53 bits, or fewer where the double is below the normal range.
+        shift = top.bit_length - bottom.bit_length - 52
+        shift -= 1 if scaled[shift].reduce(:/) < 2**52
+        shift = [shift, -1074].max
+        over, under = scaled[shift]
+        quotient, rest = over.divmod(under)
+        quotient += 1 if under < 2 * rest || (under == 2 * rest && quotient.odd?)
+        value = Math.ldexp(quotient.to_f, shift)
+        text.start_with?('-') ? -value : value
+      end
+
+      def self.new(text)
+        try_convert(text)
+      end
+    end
+    private_constant :Nearest
 
     # From this magnitude up a whole number rounds to a float that is not finite.
     PASTRANGE = 2**1024 - 2**970

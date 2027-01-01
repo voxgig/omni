@@ -32,7 +32,8 @@ A subject is `[Json] -> IO Json`, reporting failure by throwing.
 ## Notes
 
 - **base only** - no aeson, no regex-tdfa: the port carries its own JSON
-  parser and a backtracking regex engine.
+  parser and a backtracking regex engine. The engine's `\d` and `\w` are
+  ASCII's, as in the canonical port: `\w` does not match `é`.
 - A subject's message is `displayException`, so a custom exception should
   define `show` to return the message (as `FibError` does).
 - `Absent` is a constructor of the `Json` type, so "absent" and "null" are

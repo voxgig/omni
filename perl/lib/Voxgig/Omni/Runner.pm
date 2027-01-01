@@ -567,6 +567,50 @@ sub match {
     walk( clone($check), $apply );
 }
 
+# The canonical's \d and \w are ASCII, and its \b is where a \w meets none.
+my %ASCIISET = (
+    d => '\p{PosixDigit}',
+    D => '\P{PosixDigit}',
+    w => '\p{PosixWord}',
+    W => '\P{PosixWord}',
+);
+
+# Spell a pattern's \d, \w and \b, and their opposites, as the canonical
+# reads them. In a class \b is a backspace, so the scan follows the classes,
+# and \b{wb} is a boundary of another kind.
+sub asciiclasses {
+    my ($source) = @_;
+
+    my $out     = '';
+    my $inclass = 0;
+
+    pos($source) = 0;
+    while ( pos($source) < length $source ) {
+        if ( $source =~ /\G\\(.)(?=(\{)?)/gcs ) {
+            my ( $name, $typed ) = ( $1, $2 );
+            my $boundary = ( 'b' eq $name || 'B' eq $name ) && !$inclass && !$typed;
+            $out .=
+                exists $ASCIISET{$name} ? $ASCIISET{$name}
+              : $boundary               ? "(?a:\\$name)"
+              :                           "\\$name";
+        }
+        elsif ( $inclass && $source =~ /\G(\[:\^?[a-z]+:\])/gc ) {
+            $out .= $1;
+        }
+        elsif ( !$inclass && $source =~ /\G(\[\^?\]?)/gc ) {
+            $out .= $1;
+            $inclass = 1;
+        }
+        else {
+            $source =~ /\G(.)/gcs;
+            $inclass = 0 if ']' eq $1;
+            $out .= $1;
+        }
+    }
+
+    return $out;
+}
+
 # Match one leaf: /regex/ or case-insensitive substring for strings.
 sub matchval {
     my ( $check, $base ) = @_;
@@ -591,6 +635,12 @@ sub matchval {
 
         if ( $want =~ m{^/(.+)/$}s ) {
             my $pattern = $1;
+
+            # Perl matches by Unicode's rules once it holds the pattern or
+            # the text as characters; held as bytes, both have ASCII's \d,
+            # \w and \b already, and a \p{} would change the rest.
+            $pattern = asciiclasses($pattern)
+              if utf8::is_utf8($pattern) || utf8::is_utf8($basestr);
             return ( $basestr =~ /$pattern/ ) ? 1 : 0;
         }
 

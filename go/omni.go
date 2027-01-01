@@ -108,9 +108,10 @@ func LoadSpec(specref any) (any, error) {
 		var alltests any
 		err = json.Unmarshal(text, &alltests)
 		var pastrange *json.UnmarshalTypeError
-		if errors.As(err, &pastrange) {
+		if errors.As(err, &pastrange) || (nil == err && longdigits(text)) {
 			// Unmarshal refuses a number past the double range, which
-			// JSON.parse reads as infinite: take each number as its text.
+			// JSON.parse reads as infinite, and reads a long one too
+			// small: take each number as its text.
 			decoder := json.NewDecoder(bytes.NewReader(text))
 			decoder.UseNumber()
 			alltests = nil
@@ -124,6 +125,19 @@ func LoadSpec(specref any) (any, error) {
 		return alltests, nil
 	}
 	return specref, nil
+}
+
+// longdigits reports a run of more digits than strconv keeps.
+func longdigits(text []byte) bool {
+	run := 0
+	for _, char := range text {
+		if char < '0' || '9' < char {
+			run = 0
+		} else if run++; strconvdigits < run {
+			return true
+		}
+	}
+	return false
 }
 
 // widen reads each json.Number of a decoded tree as the double it spells.

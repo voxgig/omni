@@ -372,6 +372,42 @@ if (false !== $decimalpoint) {
     });
 }
 
+// PCRE takes its classes from the locale once the program has adopted one.
+// tools/comma_locale.sh names one of one byte a character.
+$bytelocale = getenv('OMNI_BYTE_LOCALE');
+if (false !== $bytelocale && '' !== $bytelocale) {
+    testcase("locale: a pattern's classes are the same in every locale", function () use ($bytelocale) {
+        $was = setlocale(LC_ALL, '0');
+        if (false === setlocale(LC_ALL, $bytelocale)) {
+            throw new OmniError("omni: no locale $bytelocale");
+        }
+        $failed = '';
+        foreach ([
+            ['/^\\w$/', "\xe9", false],
+            ['/^\\W$/', "\xe9", true],
+            ['/^[\\w]$/', "\xdd", false],
+            ['/a\\b/', "a\xe9", true],
+            ['/^[[:alpha:]]$/', "\xe9", false],
+            ['/^[a-z]+: -3$/', 'negative index: -3', false],
+            ['/^[a-z ]+: -3$/', 'negative index: -3', true],
+        ] as [$pattern, $text, $want]) {
+            if ($want !== Runner::matchval($pattern, $text)) {
+                $failed .= " $pattern";
+            }
+        }
+        $kept = setlocale(LC_CTYPE, '0');
+        if (false === setlocale(LC_ALL, $was)) {
+            throw new OmniError("omni: the run's locale was not put back: $was");
+        }
+        if ('' !== $failed) {
+            throw new OmniError("omni: in $bytelocale a pattern answered otherwise:$failed");
+        }
+        if ($bytelocale !== $kept) {
+            throw new OmniError("omni: a match left the program in $kept");
+        }
+    });
+}
+
 testcase("numstr: a number's text is JavaScript's, in any locale", function () {
     $cases = [
         [0.1, '0.1'],

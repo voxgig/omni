@@ -53,7 +53,7 @@ func ToNum(val any) (float64, bool) {
 	case float64:
 		return num, true
 	case json.Number:
-		parsed, err := num.Float64()
+		parsed, err := strconv.ParseFloat(pointfirst(string(num)), 64)
 		// Out of range is +-Inf, as JSON.parse reads it, not "not a number".
 		return parsed, nil == err || errors.Is(err, strconv.ErrRange)
 	case float32:
@@ -80,6 +80,33 @@ func ToNum(val any) (float64, bool) {
 		return float64(num), true
 	}
 	return 0, false
+}
+
+// strconv keeps this many digits of a number.
+const strconvdigits = 800
+
+// pointfirst puts the point of a long number after its first digit.
+// strconv.ParseFloat forgets how many digits past the ones it keeps stood
+// before the point, and reads the number that many places too small.
+func pointfirst(text string) string {
+	sign := len(text) - len(strings.TrimPrefix(text, "-"))
+	whole := sign
+	for whole < len(text) && '0' <= text[whole] && text[whole] <= '9' {
+		whole++
+	}
+	if whole-sign <= strconvdigits {
+		return text
+	}
+	frac, exp := text[whole:], int64(0)
+	if at := strings.IndexAny(frac, "eE"); 0 <= at {
+		own, err := strconv.ParseInt(frac[at+1:], 10, 32)
+		if nil != err {
+			return text
+		}
+		frac, exp = frac[:at], own
+	}
+	return text[:sign+1] + "." + text[sign+1:whole] + strings.TrimPrefix(frac, ".") +
+		"e" + strconv.FormatInt(exp+int64(whole-sign-1), 10)
 }
 
 // Clone deep copies a JSON value. Other values pass through by reference.

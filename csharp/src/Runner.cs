@@ -1016,6 +1016,90 @@ namespace Voxgig.Omni
                        Util.Stringify(check), Util.Stringify(baseval));
         }
 
+        // The canonical's \d and \w are ASCII, and its \b is where a \w meets none.
+        private static string AsciiSet(char name) => name switch
+        {
+            'd' => "0-9",
+            'D' => @"\x00-\x2f\x3a-\uffff",
+            'w' => "A-Za-z0-9_",
+            'W' => @"\x00-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\uffff",
+            _ => null,
+        };
+
+        private static string Boundary(bool between)
+        {
+            const string word = "[A-Za-z0-9_]";
+            string other = between ? "!" : "=";
+            string same = between ? "=" : "!";
+            return "(?:(?<=" + word + ")(?" + other + word + ")|(?<!" + word + ")(?" + same + word + "))";
+        }
+
+        /// <summary>Spell a pattern's \d, \w and \b, and their opposites, as the canonical reads them.</summary>
+        internal static string AsciiClasses(string source)
+        {
+            var text = new StringBuilder();
+            bool inclass = false;
+            int at = 0;
+            char Ahead(int offset) => at + offset < source.Length ? source[at + offset] : '\0';
+
+            while (at < source.Length)
+            {
+                char ch = source[at++];
+                if ('\\' == ch && at < source.Length)
+                {
+                    char name = source[at++];
+                    string set = AsciiSet(name);
+                    if (null != set && inclass)
+                    {
+                        text.Append(set);
+                        // A hyphen after a class escape starts no range from it,
+                        // and one before a bracket subtracts a class.
+                        if ('-' == Ahead(0) && at + 1 < source.Length && ']' != Ahead(1) && '[' != Ahead(1))
+                        {
+                            text.Append("\\x2d");
+                            at++;
+                        }
+                    }
+                    else if (null != set)
+                    {
+                        text.Append('[').Append(set).Append(']');
+                    }
+                    else if (!inclass && ('b' == name || 'B' == name))
+                    {
+                        text.Append(Boundary('b' == name));
+                    }
+                    else
+                    {
+                        text.Append(ch).Append(name);
+                    }
+                }
+                else if (inclass)
+                {
+                    inclass = ']' != ch;
+                    text.Append(ch);
+                }
+                else if ('[' == ch)
+                {
+                    inclass = true;
+                    text.Append(ch);
+                    // A caret opens a class with it, and a bracket right after is a member.
+                    if ('^' == Ahead(0))
+                    {
+                        text.Append(source[at++]);
+                    }
+                    if (']' == Ahead(0))
+                    {
+                        text.Append(source[at++]);
+                    }
+                }
+                else
+                {
+                    text.Append(ch);
+                }
+            }
+            return text.ToString();
+        }
+
         /// <summary>Match one leaf: /regex/ or case-insensitive substring for strings.</summary>
         public static bool MatchVal(object check, object base_)
         {
@@ -1039,7 +1123,11 @@ namespace Voxgig.Omni
                 {
                     try
                     {
-                        return Regex.IsMatch(basestr, text.Substring(1, text.Length - 2));
+                        string pattern = text.Substring(1, text.Length - 2);
+                        // A pattern that Regex refuses is refused as it stands: spelled
+                        // out, a class escape that ends a range would be one.
+                        _ = new Regex(pattern);
+                        return Regex.IsMatch(basestr, AsciiClasses(pattern));
                     }
                     catch (ArgumentException)
                     {

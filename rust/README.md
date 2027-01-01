@@ -45,8 +45,9 @@ string is the message an `err` expectation matches.
 - **No dependencies at all** - not even serde. The standard library has
   neither a JSON parser nor a regex engine, so the crate carries both.
 - The regex engine supports literals, `.`, `^`, `$`, `|`, groups, classes,
-  `* + ? {m,n}` (greedy and lazy) and `\d \w \s` with their negations. It
-  is exercised directly by `tests/fib.rs`.
+  `* + ? {m,n}` (greedy and lazy) and `\d \w \s` with their negations. Its
+  `\d` and `\w` are ASCII's, as in the canonical port: `\w` does not match
+  `é`. It is exercised directly by `tests/fib.rs`.
 - `Json::Absent` is a variant of the value model, so "absent" and "null"
   are distinct by construction.
 - Maps are `BTreeMap`, so key order is sorted rather than insertion order.

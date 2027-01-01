@@ -45,6 +45,9 @@ subject error.
 - A text `err` expectation folds the letters A to Z only, whatever the
   locale. Canonical `toLowerCase` folds every letter Unicode has.
 - A number is written with `.`, in the fewest digits that read back,
-  whatever the process's locale. `make test` runs the suite a second time
-  in a locale with a decimal comma, which `tools/comma_locale.sh` builds
-  where the system has none.
+  whatever the process's locale. A pattern's classes and ranges go by
+  the value of a byte, and so does the order `jsonstr` writes a map's
+  keys in, so neither follows the locale's letters or its collation.
+  `make test` runs the suite a second time in a locale with a decimal
+  comma, which `tools/comma_locale.sh` builds where the system has none,
+  along with a single-byte one that a test adopts.

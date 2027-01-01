@@ -220,6 +220,84 @@ public func errmessage(_ err: Error) -> String {
   return "\(err)"
 }
 
+// The canonical's \d and \w are ASCII, and its \b is where a \w meets none.
+private let ASCIISETS: [Unicode.Scalar: String] = [
+  "d": "0-9",
+  "D": "\\x00-\\x2f\\x3a-\\U0010ffff",
+  "w": "A-Za-z0-9_",
+  "W": "\\x00-\\x2f\\x3a-\\x40\\x5b-\\x5e\\x60\\x7b-\\U0010ffff",
+]
+
+private func boundary(_ between: Bool) -> String {
+  let word = "[A-Za-z0-9_]"
+  let other = between ? "!" : "="
+  let same = between ? "=" : "!"
+  return "(?:(?<=\(word))(?\(other)\(word))|(?<!\(word))(?\(same)\(word)))"
+}
+
+/// Spell a pattern's \d, \w and \b, and their opposites, as the canonical reads them.
+func asciiclasses(_ source: String) -> String {
+  let scalars = Array(source.unicodeScalars)
+  var text = String.UnicodeScalarView()
+  var depth = 0
+  var quoted = false
+  var at = 0
+
+  func ahead(_ offset: Int) -> Unicode.Scalar? {
+    return at + offset < scalars.count ? scalars[at + offset] : nil
+  }
+
+  while at < scalars.count {
+    let ch = scalars[at]
+    at += 1
+
+    if quoted {
+      // Between \Q and \E every character stands for itself.
+      quoted = !("\\" == ch && "E" == ahead(0))
+      text.append(ch)
+    } else if "\\" == ch, let name = ahead(0) {
+      at += 1
+      if let set = ASCIISETS[name], 0 < depth {
+        text.append(contentsOf: set.unicodeScalars)
+        // A hyphen after a class escape starts no range from it, and two
+        // of them take a set away.
+        if "-" == ahead(0), let after = ahead(1), "]" != after, "-" != after {
+          text.append(contentsOf: "\\-".unicodeScalars)
+          at += 1
+        }
+      } else if let set = ASCIISETS[name] {
+        text.append(contentsOf: "[\(set)]".unicodeScalars)
+      } else if 0 == depth, "b" == name || "B" == name {
+        text.append(contentsOf: boundary("b" == name).unicodeScalars)
+      } else {
+        quoted = "Q" == name
+        text.append(ch)
+        text.append(name)
+      }
+    } else if "[" == ch {
+      // A set may hold a set. A caret opens one with it, and a bracket right
+      // after is a member.
+      depth += 1
+      text.append(ch)
+      if "^" == ahead(0) {
+        text.append("^")
+        at += 1
+      }
+      if "]" == ahead(0) {
+        text.append("]")
+        at += 1
+      }
+    } else {
+      if "]" == ch, 0 < depth {
+        depth -= 1
+      }
+      text.append(ch)
+    }
+  }
+
+  return String(text)
+}
+
 /// Match one leaf: /regex/ or case-insensitive substring for strings.
 public func matchval(_ check: Json, _ base: Json) -> Bool {
   if deepequal(check, base) {
@@ -245,7 +323,11 @@ public func matchval(_ check: Json, _ base: Json) -> Bool {
 
     if 2 < text.count, text.hasPrefix("/"), text.hasSuffix("/") {
       let pattern = String(text.dropFirst().dropLast())
-      guard let regex = try? NSRegularExpression(pattern: pattern) else {
+      // A pattern the engine refuses is refused as it stands: spelled out, a
+      // class escape that ends a range would be a set of its own.
+      guard nil != (try? NSRegularExpression(pattern: pattern)),
+        let regex = try? NSRegularExpression(pattern: asciiclasses(pattern))
+      else {
         return false
       }
       let range = NSRange(basestr.startIndex..., in: basestr)

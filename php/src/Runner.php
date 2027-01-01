@@ -604,7 +604,21 @@ final class Runner
             $basestr = Util::stringify($base);
 
             if (1 === preg_match('#^/(.+)/$#s', $want, $rem)) {
-                return 1 === preg_match('#' . str_replace('#', '\\#', $rem[1]) . '#', $basestr);
+                $pattern = '#' . str_replace('#', '\\#', $rem[1]) . '#';
+
+                // PCRE builds its classes from a locale the program adopted.
+                // PHP starts in C or C.UTF-8, where no byte past ASCII has one.
+                $ctype = setlocale(LC_CTYPE, '0');
+                if (false === $ctype || 'C' === $ctype || 'C.UTF-8' === $ctype) {
+                    return 1 === preg_match($pattern, $basestr);
+                }
+
+                setlocale(LC_CTYPE, 'C');
+                try {
+                    return 1 === preg_match($pattern, $basestr);
+                } finally {
+                    setlocale(LC_CTYPE, $ctype);
+                }
             }
 
             return false !== stripos($basestr, $want);
