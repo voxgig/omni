@@ -8,7 +8,9 @@ import { dirname, join } from 'node:path'
 import { before, describe, test } from 'node:test'
 import assert from 'node:assert'
 
-import { CAPABILITIES, OmniError, Provider, RunPack, Subject, makeRunner } from '../src'
+import {
+  CAPABILITIES, OmniError, Provider, RunPack, Subject, checkpattern, loadspec, makeRunner, matchval,
+} from '../src'
 import { fib, fibinfo, fibrange, fibseq } from './fib'
 
 function specfile(name: string): string {
@@ -23,8 +25,35 @@ function specfile(name: string): string {
   throw new Error('omni: spec not found: ' + name)
 }
 
+// The pattern pins reach matchval and checkpattern through these subjects,
+// which count their calls so that the suite can tell a skipped entry.
+let patterncalls = 0
+
+function matchvalsubject(want: any, base: any): boolean {
+  patterncalls++
+  return matchval(want, base)
+}
+
+function checkpatternsubject(source: any): string {
+  patterncalls++
+  return checkpattern(source) ?? ''
+}
+
+function patternentries(val: any): number {
+  if (null == val || 'object' !== typeof val) {
+    return 0
+  }
+  let count = 'matchval' === val.fn || 'checkpattern' === val.fn ? 1 : 0
+  for (const key of Object.keys(val)) {
+    count += patternentries(val[key])
+  }
+  return count
+}
+
 function fibprovider(): Provider {
-  const subjects: Record<string, Subject> = { fib, fibseq, fibrange, fibinfo }
+  const subjects: Record<string, Subject> = {
+    fib, fibseq, fibrange, fibinfo, matchval: matchvalsubject, checkpattern: checkpatternsubject,
+  }
   return {
     subject: (name: string) => subjects[name],
     contextify: (val: any) => ({ ...val, mark: 'CTX' }),
@@ -71,6 +100,17 @@ describe('ext', () => {
 
   test('wait', async () => {
     await R.runset(R.spec.wait, fib)
+  })
+
+  test('pattern', async () => {
+    const P = await runner(specfile('ext.json'), 'pattern')
+    patterncalls = 0
+    for (const name of Object.keys(P.spec)) {
+      await P.runset(P.spec[name])
+    }
+    const entries = patternentries(loadspec(specfile('ext.json')))
+    assert.ok(0 < entries)
+    assert.strictEqual(patterncalls, entries)
   })
 })
 
@@ -188,5 +228,55 @@ describe('ext runner', () => {
     await refuses(() => R.runsetflags(R.spec.g, { all: true }, fib),
       /^omni: fib: 2 of 3 entries failed\n[^]*fib\[0\]: result mismatch[^]*fib\[2\]: result mismatch/)
     await refuses(() => R.runset(R.spec.g, fib), /^omni: fib\[0\]: result mismatch/)
+  })
+
+  test('an entry whose want is a pattern outside the subset fails, with the gate\'s sentence', async () => {
+    const R = await runner(v1([], [
+      { in: -3, err: '/index+?/' },
+      { in: 5, out: 5, match: { out: '/5{,2}/' } },
+      { in: 6, out: 8 },
+    ]))
+    const lazy = 'fib[0]: ' + OUTSIDE + 'a lazy quantifier (the greedy one matches the same texts) at 6: /index+?/\n'
+    const count = 'fib[1]: ' + OUTSIDE + 'a { that opens no count (write \\{) at 1: /5{,2}/\n'
+    await assert.rejects(() => R.runsetflags(R.spec.g, { all: true }, fib), (err: any) =>
+      err instanceof OmniError && err.message.startsWith('omni: fib: 2 of 3 entries failed\n') &&
+      err.message.includes(lazy) && err.message.includes(count))
+    await assert.rejects(() => R.runset(R.spec.g, fib), (err: any) =>
+      err instanceof OmniError && err.message.startsWith('omni: ' + lazy))
+  })
+})
+
+const OUTSIDE = 'pattern outside the subset: '
+
+describe('pattern', () => {
+  const lazy = OUTSIDE + 'a lazy quantifier (the greedy one matches the same texts) at 2: /a+?/'
+
+  test('matchval raises on a pattern outside the subset', () => {
+    assert.throws(() => matchval('/a+?/', 'aa'), (err: any) =>
+      err instanceof OmniError && 'omni: ' + lazy === err.message)
+    assert.throws(() => matchval('/a{,3}/', 'a{,3}'), (err: any) =>
+      err instanceof OmniError && 'omni: ' + OUTSIDE + 'a { that opens no count (write \\{) at 1: /a{,3}/' === err.message)
+  })
+
+  test('equality and the form of a want come before the gate', () => {
+    assert.strictEqual(matchval('/a+?/', '/a+?/'), true)
+    assert.strictEqual(matchval('a+?', 'xA+?x'), true)
+    assert.strictEqual(matchval('/a\n+?/', 'x/A\n+?/x'), true)
+    assert.strictEqual(matchval('//', 'a//b'), true)
+  })
+
+  test('checkpattern answers with nothing or one sentence', () => {
+    assert.strictEqual(checkpattern('a+'), undefined)
+    assert.strictEqual(checkpattern('a+?'), lazy)
+    assert.strictEqual(checkpattern(''), OUTSIDE + 'an empty pattern at 0: //')
+  })
+
+  test('half of a character past the BMP is outside, wherever it stands', () => {
+    const half = OUTSIDE + 'half of a character past the BMP at '
+    assert.strictEqual(checkpattern('\ud83d'), half + '0: /\ud83d/')
+    assert.strictEqual(checkpattern('a\ude00'), half + '1: /a\ude00/')
+    assert.strictEqual(checkpattern('\ude00\ud83d'), half + '0: /\ude00\ud83d/')
+    assert.strictEqual(checkpattern('\\\ud83d'), half + '1: /\\\ud83d/')
+    assert.strictEqual(checkpattern('(?:\ud83d\ude00)+'), undefined)
   })
 })
