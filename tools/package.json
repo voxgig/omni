@@ -12,7 +12,8 @@
     "build-spec-check": "node build-spec.js --check",
     "clean": "rm -rf node_modules package-lock.json",
     "reset": "npm run clean && npm i && npm run build-spec",
-    "check-spec-shape": "node check-spec-shape.js --self-test"
+    "check-spec-shape": "node check-spec-shape.js --self-test",
+    "check-spec-patterns": "node check-spec-patterns.js --self-test"
   },
   "license": "MIT",
   "dependencies": {
