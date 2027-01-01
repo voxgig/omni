@@ -166,9 +166,29 @@ module VoxgigOmni
       sign + mantissa + (point < 1 ? 'e-' : 'e+') + (point - 1).abs.to_s
     end
 
+    # A text as it is read: its bytes as UTF-8, whatever encoding it names,
+    # and a run of them that is no UTF-8 as one U+FFFD.
+    def astext(text)
+      text = text.b.force_encoding(Encoding::UTF_8) unless text.encoding == Encoding::UTF_8
+      text.valid_encoding? ? text : text.scrub("\uFFFD")
+    end
+
+    # The UTF-16 code units of a text: a character past the BMP is two.
+    def units(text)
+      out = []
+      astext(text).each_codepoint do |code|
+        if code < 0x10000
+          out << code
+        else
+          out << 0xd800 + ((code - 0x10000) >> 10) << 0xdc00 + (code & 0x3ff)
+        end
+      end
+      out
+    end
+
     def quote(val)
       out = +'"'
-      val.to_s.each_char do |char|
+      astext(val.to_s).each_char do |char|
         out << case char
                when '"' then '\\"'
                when '\\' then '\\\\'
@@ -202,7 +222,9 @@ module VoxgigOmni
           if islist(val)
             '[' + val.map { |entry| jsonstr(entry, seen) }.join(',') + ']'
           else
-            keys = val.keys.map(&:to_s).sort
+            # By UTF-16 unit, as the canonical sorts: a key past the BMP
+            # comes before one from U+E000 up.
+            keys = val.keys.map(&:to_s).sort_by { |key| units(key) }
             '{' + keys.map { |key| quote(key) + ':' + jsonstr(val[key], seen) }.join(',') + '}'
           end
         seen.delete(val)
