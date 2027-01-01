@@ -26,7 +26,7 @@ public func getpath(_ val: Json, _ path: [String]) -> Json {
       }
       current = entries[index]
     case .map(let entries):
-      guard let found = entries.first(where: { $0.0 == part }) else {
+      guard let found = entries.first(where: { sametext($0.0, part) }) else {
         return .absent
       }
       current = found.1
@@ -69,7 +69,7 @@ public func deepequal(_ a: Json, _ b: Json) -> Bool {
   case (.null, .null): return true
   case (.bool(let x), .bool(let y)): return x == y
   case (.num(let x), .num(let y)): return x == y || (x.isNaN && y.isNaN)
-  case (.str(let x), .str(let y)): return x == y
+  case (.str(let x), .str(let y)): return sametext(x, y)
   case (.list(let x), .list(let y)):
     if x.count != y.count { return false }
     for index in 0..<x.count where !deepequal(x[index], y[index]) {
@@ -81,7 +81,7 @@ public func deepequal(_ a: Json, _ b: Json) -> Bool {
   case (.map(let x), .map(let y)):
     if x.count != y.count { return false }
     for (key, val) in x {
-      guard let other = y.first(where: { $0.0 == key }), deepequal(val, other.1) else {
+      guard let other = y.first(where: { sametext($0.0, key) }), deepequal(val, other.1) else {
         return false
       }
     }
@@ -164,11 +164,11 @@ public func jsonstr(_ val: Json) -> String {
   case .num(let entry): return numstr(entry)
   case .str(let text): return quote(text)
   case .list(let entries): return "[" + entries.map(jsonstr).joined(separator: ",") + "]"
-  // Insertion order, not sorted: the map now carries the order the spec
-  // author wrote, and a failure message that reorders it is harder to read
-  // against the source.
+  // Sorted by UTF-16 unit, as JavaScript sorts: a String's own order goes
+  // by scalar, which puts a key past the BMP after one from U+E000 up.
   case .map(let entries):
-    return "{" + entries.map { quote($0.0) + ":" + jsonstr($0.1) }.joined(separator: ",") + "}"
+    let sorted = entries.sorted { $0.0.utf16.lexicographicallyPrecedes($1.0.utf16) }
+    return "{" + sorted.map { quote($0.0) + ":" + jsonstr($0.1) }.joined(separator: ",") + "}"
   // Never authored in a spec (see Json.provider) - rendered only if a
   // failure message happens to reach into it.
   case .provider: return quote("<provider>")

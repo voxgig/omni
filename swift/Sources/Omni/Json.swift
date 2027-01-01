@@ -7,6 +7,12 @@
 
 import Foundation
 
+/// Equality by scalar. A String's own `==` takes é and e with a combining
+/// accent for one text, which JSON does not.
+func sametext(_ one: String, _ other: String) -> Bool {
+  return one.utf8.elementsEqual(other.utf8)
+}
+
 /// A JSON value. `absent` is the marker for "no value at all", as
 /// distinct from `null`.
 public indirect enum Json {
@@ -102,7 +108,7 @@ public indirect enum Json {
   /// Read a map entry. Returns `.absent` when missing.
   public func get(_ key: String) -> Json {
     if case .map(let val) = self {
-      for (entrykey, entry) in val where entrykey == key {
+      for (entrykey, entry) in val where sametext(entrykey, key) {
         return entry
       }
     }
@@ -112,7 +118,7 @@ public indirect enum Json {
   /// Is a map key present at all (even with a null value)?
   public func has(_ key: String) -> Bool {
     if case .map(let val) = self {
-      return val.contains { $0.0 == key }
+      return val.contains { sametext($0.0, key) }
     }
     return false
   }
@@ -121,7 +127,7 @@ public indirect enum Json {
   /// keeps its POSITION, the way every port's ordered map behaves.
   public mutating func set(_ key: String, _ val: Json) {
     if case .map(var entries) = self {
-      if let at = entries.firstIndex(where: { $0.0 == key }) {
+      if let at = entries.firstIndex(where: { sametext($0.0, key) }) {
         entries[at] = (key, val)
       } else {
         entries.append((key, val))
@@ -133,7 +139,7 @@ public indirect enum Json {
   public static func mapOf(_ entries: [(String, Json)]) -> Json {
     var out: [(String, Json)] = []
     for (key, val) in entries {
-      if let at = out.firstIndex(where: { $0.0 == key }) {
+      if let at = out.firstIndex(where: { sametext($0.0, key) }) {
         out[at] = (key, val)
       } else {
         out.append((key, val))
@@ -233,7 +239,7 @@ public indirect enum Json {
 
       skipws(chars, &pos)
       let entry = try parseval(&chars, &pos)
-      if let at = out.firstIndex(where: { $0.0 == key }) {
+      if let at = out.firstIndex(where: { sametext($0.0, key) }) {
         out[at] = (key, entry)
       } else {
         out.append((key, entry))

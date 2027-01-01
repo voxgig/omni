@@ -30,8 +30,11 @@ A subject is `([Json]) throws -> Json`.
 | `Sources/Omni/Runner.swift` | the runner |
 | `Sources/Omni/Util.swift` | clone, deep equality, path lookup, walk, stringify |
 | `Sources/Omni/Json.swift` | the JSON value model and parser |
+| `Sources/Omni/Pattern.swift` | the gate of the pattern subset, and the pattern `NSRegularExpression` is given |
 | `Sources/OmniTest/Fib.swift` | the system under test |
 | `Sources/OmniTest/main.swift` | the shared conformance suite |
+| `Sources/OmniTest/Ext.swift` | the extended corpus, with every group of its `pattern` section |
+| `Sources/OmniTest/Pattern.swift` | what the corpus cannot hold about a pattern and a map's keys |
 
 ## Notes
 
@@ -42,9 +45,24 @@ A subject is `([Json]) throws -> Json`.
   string that begins with a combining mark read as JSON reads them. It
   takes JSON's grammar for a number, and refuses a raw control character
   in a string.
-- `NSRegularExpression` (Foundation) provides `/pattern/` matching. Its
-  `\d`, `\w` and `\b` take every digit and letter Unicode has, where the
-  canonical port takes ASCII's alone, so the runner spells those three out
-  before a pattern is compiled: `\w` does not match `é`.
+- A `/pattern/` want is matched by `NSRegularExpression` (Foundation),
+  after `checkpattern` has taken its source. The engine reads a pattern
+  its own way, and its `\d`, `\w` and `\b` take every digit and letter
+  Unicode has, so it is never given the author's source. The port writes
+  a pattern from what the gate read, each character by number and each
+  class as its ranges: `\w` does not match `é`.
+- A source outside the subset is refused with one sentence. `checkpattern`
+  returns it, and `nil` for a source inside. `matchval` returns a `Bool`
+  and nothing else, so it answers `false` for such a want, and the runner
+  fails the entry with the sentence. The subset is in `DOCS.md`,
+  section 2.8.
+- A pattern and a text are read by UTF-16 unit, as the canonical port
+  reads them, where a `String` counts graphemes. A want is a pattern by
+  its first unit and its last, and `.` takes one half of a character past
+  the BMP.
+- `jsonstr` writes a map's keys in the order of their UTF-16 units. Keys
+  and texts are compared by scalar, so a map holds two spellings of one
+  letter as two keys: a `String`'s own `==` takes `é` and `e` with a
+  combining accent for one text.
 - `Json.absent` is a case of the value model, so "absent" and "null" are
   distinct by construction.
