@@ -551,10 +551,8 @@ defmodule OmniTest do
     end
   end
 
-  # A pattern, a text it matches and a text it does not. The texts are
-  # binaries, spelled with Elixir's escapes: a character past ASCII is its
-  # UTF-8 bytes here, as it is however a spec file spells it, and the engine
-  # matches by the byte.
+  # A pattern, a text it matches and a text it does not, spelled with Elixir's
+  # escapes.
   def pattern_classes do
     for {pattern, matched, unmatched} <- [
           {"\\w", "e", "\u00e9"},
