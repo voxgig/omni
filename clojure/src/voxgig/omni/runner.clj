@@ -6,9 +6,9 @@
 (ns voxgig.omni.runner
   (:require [clojure.string :as string]
             [voxgig.omni.json :as json]
+            [voxgig.omni.subset :as subset]
             [voxgig.omni.util :as u])
-  (:import [java.io File]
-           [java.util.regex Pattern PatternSyntaxException]))
+  (:import [java.io File]))
 
 ;; The newest spec format version this runner understands. A spec with no
 ;; OMNI block is version 0: the original, lenient format, frozen forever.
@@ -129,8 +129,18 @@
     (hook err)
     (errify err)))
 
-;; Match one leaf: /regex/ or case-insensitive substring for strings.
-(defn matchval [check base]
+;; The source of a want that is a pattern: it stands in slashes, with at
+;; least one unit between them and no line end among them.
+(defn- sourceof [^String want]
+  (let [end (dec (.length want))]
+    (when (and (<= 2 end) (= \/ (.charAt want 0)) (= \/ (.charAt want end)))
+      (let [source (subs want 1 end)]
+        (when-not (some #{\newline \return \u2028 \u2029} source)
+          source)))))
+
+;; Whether the want is found in the value: true, false, or the gate's
+;; sentence for a pattern outside the subset.
+(defn- matchleaf [check base]
   (if (u/deepequal check base)
     true
     (let [want (if (or (= u/UNDEFMARK check) (= u/NULLMARK check)) nil check)]
@@ -143,14 +153,24 @@
 
         (string? want)
         (let [basestr (u/stringify base)]
-          (if (and (< 2 (count want)) (string/starts-with? want "/") (string/ends-with? want "/"))
-            (try
-              (.find (.matcher (Pattern/compile (subs want 1 (dec (count want)))) basestr))
-              (catch PatternSyntaxException _ false))
+          (if-let [source (sourceof want)]
+            (subset/find source basestr)
             (string/includes? (.toLowerCase ^String basestr java.util.Locale/ROOT)
                               (.toLowerCase ^String want java.util.Locale/ROOT))))
 
         :else (u/deepequal want base)))))
+
+;; Match one leaf: a /pattern/ of the subset, or a case-insensitive
+;; substring. A pattern outside the subset is an omni-error.
+(defn matchval [check base]
+  (let [verdict (matchleaf check base)]
+    (if (string? verdict)
+      (throw (omni-error (str "omni: " verdict)))
+      verdict)))
+
+;; Nil when the source of a pattern is in the subset, otherwise one sentence.
+(defn checkpattern [source]
+  (subset/checkpattern source))
 
 ;; Convert NULLMARK sentinels back into real nulls.
 (defn nullmodifier [val _path]
@@ -183,6 +203,13 @@
                   (if (some? actual) (str "\n  actual:   " actual) "")
                   "\n  entry:    " (u/stringify (entrysummary entry)))]
      (omni-error msg entry))))
+
+;; The runner's own use of a want: a pattern the gate refuses fails the entry.
+(defn- found [label index entry check base]
+  (let [verdict (matchleaf check base)]
+    (if (string? verdict)
+      (throw (fail label index entry verdict))
+      verdict)))
 
 (defn- iswait [wait]
   (and (u/ismap wait) (string? (get wait "cause")) (not= "" (get wait "cause"))))
@@ -294,7 +321,7 @@
            (throw (fail label index entry (str "match failed at " at)
                         (u/stringify check) "absent"))
 
-           (not (matchval check baseval))
+           (not (found label index entry check baseval))
            (throw (fail label index entry (str "match failed at " at)
                         (u/stringify check) (u/stringify baseval)))))))))
 
@@ -326,7 +353,7 @@
 (defn- handleerror [label index entry err provider]
   (let [entryerr (get entry "err")]
     (if (some? entryerr)
-      (if (or (true? entryerr) (matchval entryerr (errmessage err)))
+      (if (or (true? entryerr) (found label index entry entryerr (errmessage err)))
         (when-let [check (get entry "match")]
           (match label index entry check
                  (array-map "in" (get entry "in")
