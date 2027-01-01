@@ -8,15 +8,50 @@ package omni_test
 import (
 	"regexp"
 	"slices"
+	"sort"
 	"testing"
 
 	omni "github.com/voxgig/omni/go"
 	"github.com/voxgig/omni/go/fib"
 )
 
+// The pattern pins reach MatchVal and CheckPattern through these subjects,
+// which count their calls so that the suite can tell a skipped entry.
+var patterncalls = 0
+
+var MATCHVAL = omni.Subject(func(args ...any) (any, error) {
+	patterncalls++
+	return omni.MatchVal(args[0], args[1]), nil
+})
+
+var CHECKPATTERN = omni.Subject(func(args ...any) (any, error) {
+	patterncalls++
+	source, _ := args[0].(string)
+	return omni.CheckPattern(source), nil
+})
+
+func patternentries(val any) int {
+	count := 0
+	switch node := val.(type) {
+	case map[string]any:
+		if "matchval" == node["fn"] || "checkpattern" == node["fn"] {
+			count++
+		}
+		for _, kid := range node {
+			count += patternentries(kid)
+		}
+	case []any:
+		for _, kid := range node {
+			count += patternentries(kid)
+		}
+	}
+	return count
+}
+
 func extprovider() *omni.Provider {
 	subjects := map[string]omni.Subject{
 		"fib": FIB, "fibseq": FIBSEQ, "fibrange": FIBRANGE, "fibinfo": FIBINFO,
+		"matchval": MATCHVAL, "checkpattern": CHECKPATTERN,
 	}
 	return &omni.Provider{
 		Subject: func(name string) omni.Subject { return subjects[name] },
@@ -59,11 +94,16 @@ func extrunner(t *testing.T, spec any) *omni.RunPack {
 
 func providerrunner(t *testing.T, spec any, provider *omni.Provider) *omni.RunPack {
 	t.Helper()
+	return sectionrunner(t, spec, provider, "fib")
+}
+
+func sectionrunner(t *testing.T, spec any, provider *omni.Provider, section string) *omni.RunPack {
+	t.Helper()
 	runner, err := omni.MakeRunner(spec, provider)
 	if nil != err {
 		t.Fatalf("omni: %v", err)
 	}
-	pack, err := runner("fib", nil)
+	pack, err := runner(section, nil)
 	if nil != err {
 		t.Fatalf("omni: %v", err)
 	}
@@ -113,6 +153,33 @@ func TestExt(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("pattern", func(t *testing.T) {
+		P := sectionrunner(t, specfile(t, "ext.json"), extprovider(), "pattern")
+		groups, _ := P.Spec.(map[string]any)
+		names := make([]string, 0, len(groups))
+		for name := range groups {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+
+		patterncalls = 0
+		for _, name := range names {
+			t.Run(name, func(t *testing.T) {
+				if err := P.RunSet(P.Set(name), nil); nil != err {
+					t.Fatal(err)
+				}
+			})
+		}
+
+		spec, err := omni.LoadSpec(specfile(t, "ext.json"))
+		if nil != err {
+			t.Fatal(err)
+		}
+		if entries := patternentries(spec); 0 == entries || entries != patterncalls {
+			t.Fatalf("the pattern subjects ran %d times for %d entries", patterncalls, entries)
+		}
+	})
 }
 
 func TestExtRunner(t *testing.T) {
@@ -216,5 +283,25 @@ func TestExtRunner(t *testing.T) {
 		refuses(t, R.RunSetFlags(g(R), omni.Flags{"all": true}, FIB),
 			`(?s)^omni: fib: 2 of 3 entries failed\n.*fib\[0\]: result mismatch.*fib\[2\]: result mismatch`)
 		refuses(t, R.RunSet(g(R), FIB), `^omni: fib\[0\]: result mismatch`)
+	})
+
+	t.Run("an entry whose want is a pattern outside the subset fails, with the gate's sentence", func(t *testing.T) {
+		R := extrunner(t, v1([]any{}, []any{
+			entry("in", -3.0, "err", "/index+?/"),
+			entry("in", 5.0, "out", 5.0, "match", map[string]any{"out": "/5{,2}/"}),
+			entry("in", 6.0, "out", 8.0)}))
+		lazy := "omni: fib[0]: " + OUTSIDE + "a lazy quantifier (the greedy one matches the same texts) at 6: /index+?/\n" +
+			`  entry:    {"err":"/index+?/","in":-3,"out":"__NULL__"}`
+		count := "omni: fib[1]: " + OUTSIDE + "a { that opens no count (write \\{) at 1: /5{,2}/\n" +
+			`  entry:    {"in":5,"match":{"out":"/5{,2}/"},"out":5}`
+
+		err := R.RunSetFlags(g(R), omni.Flags{"all": true}, FIB)
+		if nil == err || !omni.IsOmniError(err) || "omni: fib: 2 of 3 entries failed\n"+lazy+"\n"+count != err.Error() {
+			t.Fatalf("all: %v", err)
+		}
+		err = R.RunSet(g(R), FIB)
+		if nil == err || !omni.IsOmniError(err) || lazy != err.Error() {
+			t.Fatalf("first: %v", err)
+		}
 	})
 }

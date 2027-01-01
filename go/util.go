@@ -345,6 +345,25 @@ func Quote(val string) string {
 	return out.String()
 }
 
+// unitbefore orders keys by UTF-16 unit, as the canonical sorts them. At the
+// first byte that differs, one that starts a character from U+E000 to U+FFFF
+// stands after one that starts a character past the BMP.
+func unitbefore(left string, right string) bool {
+	for at := 0; at < len(left) && at < len(right); at++ {
+		if left[at] != right[at] {
+			return unitrank(left[at]) < unitrank(right[at])
+		}
+	}
+	return len(left) < len(right)
+}
+
+func unitrank(char byte) int {
+	if 0xee == char || 0xef == char {
+		return 0x100 + int(char)
+	}
+	return int(char)
+}
+
 func JsonStr(val any) string {
 	return jsonstrSeen(val, map[uintptr]bool{})
 }
@@ -397,7 +416,9 @@ func jsonstrSeen(val any, seen map[uintptr]bool) string {
 		for key := range amap {
 			keys = append(keys, key)
 		}
-		sort.Strings(keys)
+		sort.Slice(keys, func(left int, right int) bool {
+			return unitbefore(keys[left], keys[right])
+		})
 		parts := make([]string, len(keys))
 		for index, key := range keys {
 			parts[index] = Quote(key) + ":" + jsonstrSeen(amap[key], seen)
