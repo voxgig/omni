@@ -606,6 +606,46 @@
             ],
             "fn": "matchval",
             "out": false
+          },
+          {
+            "args": [
+              "/[-a]/",
+              ",."
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "/^[a-a]$/",
+              "a"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^[\\D]{3}$/",
+              "/:￿"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^[\\W]{8}$/",
+              "/:@[^`{￿"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^[\\S]{21}$/",
+              "\b\u000e\u001f!¡ᙿᚁ῿​‧‪‮‰⁞⁠⿿、﻾＀￿"
+            ],
+            "fn": "matchval",
+            "out": true
           }
         ]
       },
@@ -754,6 +794,38 @@
             ],
             "fn": "matchval",
             "out": false
+          },
+          {
+            "args": [
+              "/^ab?c$/",
+              "abc"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^ab?c$/",
+              "abbc"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "/^ab+c$/",
+              "abc"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^ab+c$/",
+              "ac"
+            ],
+            "fn": "matchval",
+            "out": false
           }
         ]
       },
@@ -835,6 +907,14 @@
             "args": [
               "/^[^x]$/",
               "\n"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^.{7}$/",
+              "\t\u000b\f\u000e‧‪￿"
             ],
             "fn": "matchval",
             "out": true
@@ -1166,6 +1246,30 @@
             ],
             "fn": "matchval",
             "out": false
+          },
+          {
+            "args": [
+              "/^\\D{3}$/",
+              "/:￿"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^\\W{8}$/",
+              "/:@[^`{￿"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^\\S{21}$/",
+              "\b\u000e\u001f!¡ᙿᚁ῿​‧‪‮‰⁞⁠⿿、﻾＀￿"
+            ],
+            "fn": "matchval",
+            "out": true
           }
         ]
       },
@@ -1955,6 +2059,131 @@
             "fn": "checkpattern",
             "in": "a\\",
             "out": "pattern outside the subset: a backslash at the end at 1: /a\\/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "(?:+a)",
+            "out": "pattern outside the subset: a quantifier with nothing to repeat at 3: /(?:+a)/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "a++",
+            "out": "pattern outside the subset: a quantifier on a quantifier at 2: /a++/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "$?",
+            "out": "pattern outside the subset: a quantifier on an assertion at 1: /$?/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\B+",
+            "out": "pattern outside the subset: a quantifier on an assertion at 2: /\\B+/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "😀*",
+            "out": "pattern outside the subset: a quantifier on a character past the BMP (group it) at 2: /😀*/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "😀?",
+            "out": "pattern outside the subset: a quantifier on a character past the BMP (group it) at 2: /😀?/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "𐀀+",
+            "out": "pattern outside the subset: a quantifier on a character past the BMP (group it) at 2: /𐀀+/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "􏿿+",
+            "out": "pattern outside the subset: a quantifier on a character past the BMP (group it) at 2: /􏿿+/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\😀a",
+            "out": "pattern outside the subset: the escape \\😀 at 0: /\\😀a/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "[\\]-A]",
+            "out": "pattern outside the subset: a range out of order at 1: /[\\]-A]/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "a{/}",
+            "out": "pattern outside the subset: a { that opens no count (write \\{) at 1: /a{/}/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "a{:}",
+            "out": "pattern outside the subset: a { that opens no count (write \\{) at 1: /a{:}/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\x0/",
+            "out": "pattern outside the subset: \\x without two hex digits at 0: /\\x0//"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\x0:",
+            "out": "pattern outside the subset: \\x without two hex digits at 0: /\\x0:/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\x0@",
+            "out": "pattern outside the subset: \\x without two hex digits at 0: /\\x0@/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\x0G",
+            "out": "pattern outside the subset: \\x without two hex digits at 0: /\\x0G/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\x0`",
+            "out": "pattern outside the subset: \\x without two hex digits at 0: /\\x0`/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\x0g",
+            "out": "pattern outside the subset: \\x without two hex digits at 0: /\\x0g/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\ud800",
+            "out": "pattern outside the subset: half of a character past the BMP at 0: /\\ud800/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "\\udfff",
+            "out": "pattern outside the subset: half of a character past the BMP at 0: /\\udfff/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "(a{0,100}){11}",
+            "out": "pattern outside the subset: counts that multiply past 1000 at 0: /(a{0,100}){11}/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "((a{600})){2}",
+            "out": "pattern outside the subset: counts that multiply past 1000 at 0: /((a{600})){2}/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "(a|b{600}|c){2}",
+            "out": "pattern outside the subset: counts that multiply past 1000 at 0: /(a|b{600}|c){2}/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "((?:a{1000}){0}){2}",
+            "out": "pattern outside the subset: counts that multiply past 1000 at 0: /((?:a{1000}){0}){2}/"
+          },
+          {
+            "fn": "checkpattern",
+            "in": "((){1000}){2}",
+            "out": "pattern outside the subset: counts that multiply past 1000 at 0: /((){1000}){2}/"
           }
         ]
       },
@@ -2098,6 +2327,26 @@
           {
             "fn": "checkpattern",
             "in": "[\\]\\[\\\\\\^]",
+            "out": ""
+          },
+          {
+            "fn": "checkpattern",
+            "in": "a{9}",
+            "out": ""
+          },
+          {
+            "fn": "checkpattern",
+            "in": "a{0,0}",
+            "out": ""
+          },
+          {
+            "fn": "checkpattern",
+            "in": "[\\x00-\\x00](\\x00)",
+            "out": ""
+          },
+          {
+            "fn": "checkpattern",
+            "in": "(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)",
             "out": ""
           }
         ]

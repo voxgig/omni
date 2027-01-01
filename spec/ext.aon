@@ -96,6 +96,11 @@ primary: pattern: {
     { fn: 'matchval', args: ['/^[\\d\\s]+$/', '1 2'], out: true }
     { fn: 'matchval', args: ['/^[\\s\\S]+$/', 'a\n\u2028é😀'], out: true }
     { fn: 'matchval', args: ['/^[^\\s\\S]$/', 'a'], out: false }
+    { fn: 'matchval', args: ['/[-a]/', ',.'], out: false }
+    { fn: 'matchval', args: ['/^[a-a]$/', 'a'], out: true }
+    { fn: 'matchval', args: ['/^[\\D]{3}$/', '/:\uffff'], out: true }
+    { fn: 'matchval', args: ['/^[\\W]{8}$/', '/:@[^`{\uffff'], out: true }
+    { fn: 'matchval', args: ['/^[\\S]{21}$/', '\u0008\u000e\u001f!\u009f\u00a1\u167f\u1681\u1fff\u200b\u2027\u202a\u202e\u2030\u205e\u2060\u2fff\u3001\ufefe\uff00\uffff'], out: true }
   ]
 
 
@@ -119,6 +124,9 @@ primary: pattern: {
     { fn: 'matchval', args: ['/^\\s$/', '\u200b'], out: false }
     { fn: 'matchval', args: ['/^\\s$/', '\u180e'], out: false }
     { fn: 'matchval', args: ['/^\\s$/', '\u001c'], out: false }
+    { fn: 'matchval', args: ['/^\\D{3}$/', '/:\uffff'], out: true }
+    { fn: 'matchval', args: ['/^\\W{8}$/', '/:@[^`{\uffff'], out: true }
+    { fn: 'matchval', args: ['/^\\S{21}$/', '\u0008\u000e\u001f!\u009f\u00a1\u167f\u1681\u1fff\u200b\u2027\u202a\u202e\u2030\u205e\u2060\u2fff\u3001\ufefe\uff00\uffff'], out: true }
   ]
 
 
@@ -133,6 +141,7 @@ primary: pattern: {
     { fn: 'matchval', args: ['/^.$/', '\u2029'], out: false }
     { fn: 'matchval', args: ['/a.c/', 'a\nc'], out: false }
     { fn: 'matchval', args: ['/^[^x]$/', '\n'], out: true }
+    { fn: 'matchval', args: ['/^.{7}$/', '\t\u000b\u000c\u000e\u2027\u202a\uffff'], out: true }
   ]
 
 
@@ -200,6 +209,10 @@ primary: pattern: {
     { fn: 'matchval', args: ['/^(a|b?){2}$/', 'a'], out: true }
     { fn: 'matchval', args: ['/^(a*)*b$/', 'aab'], out: true }
     { fn: 'matchval', args: ['/^(a*)*$/', 'b'], out: false }
+    { fn: 'matchval', args: ['/^ab?c$/', 'abc'], out: true }
+    { fn: 'matchval', args: ['/^ab?c$/', 'abbc'], out: false }
+    { fn: 'matchval', args: ['/^ab+c$/', 'abc'], out: true }
+    { fn: 'matchval', args: ['/^ab+c$/', 'ac'], out: false }
   ]
 
 
@@ -348,6 +361,31 @@ primary: pattern: {
     { fn: 'checkpattern', in: '(((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))', out: 'pattern outside the subset: groups nested past 50 at 50: /(((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))/' }
     { fn: 'checkpattern', in: '', out: 'pattern outside the subset: an empty pattern at 0: //' }
     { fn: 'checkpattern', in: 'a\\', out: 'pattern outside the subset: a backslash at the end at 1: /a\\/' }
+    { fn: 'checkpattern', in: '(?:+a)', out: 'pattern outside the subset: a quantifier with nothing to repeat at 3: /(?:+a)/' }
+    { fn: 'checkpattern', in: 'a++', out: 'pattern outside the subset: a quantifier on a quantifier at 2: /a++/' }
+    { fn: 'checkpattern', in: '$?', out: 'pattern outside the subset: a quantifier on an assertion at 1: /$?/' }
+    { fn: 'checkpattern', in: '\\B+', out: 'pattern outside the subset: a quantifier on an assertion at 2: /\\B+/' }
+    { fn: 'checkpattern', in: '😀*', out: 'pattern outside the subset: a quantifier on a character past the BMP (group it) at 2: /😀*/' }
+    { fn: 'checkpattern', in: '😀?', out: 'pattern outside the subset: a quantifier on a character past the BMP (group it) at 2: /😀?/' }
+    { fn: 'checkpattern', in: '𐀀+', out: 'pattern outside the subset: a quantifier on a character past the BMP (group it) at 2: /𐀀+/' }
+    { fn: 'checkpattern', in: '􏿿+', out: 'pattern outside the subset: a quantifier on a character past the BMP (group it) at 2: /􏿿+/' }
+    { fn: 'checkpattern', in: '\\😀a', out: 'pattern outside the subset: the escape \\😀 at 0: /\\😀a/' }
+    { fn: 'checkpattern', in: '[\\]-A]', out: 'pattern outside the subset: a range out of order at 1: /[\\]-A]/' }
+    { fn: 'checkpattern', in: 'a{/}', out: 'pattern outside the subset: a { that opens no count (write \\{) at 1: /a{/}/' }
+    { fn: 'checkpattern', in: 'a{:}', out: 'pattern outside the subset: a { that opens no count (write \\{) at 1: /a{:}/' }
+    { fn: 'checkpattern', in: '\\x0/', out: 'pattern outside the subset: \\x without two hex digits at 0: /\\x0//' }
+    { fn: 'checkpattern', in: '\\x0:', out: 'pattern outside the subset: \\x without two hex digits at 0: /\\x0:/' }
+    { fn: 'checkpattern', in: '\\x0@', out: 'pattern outside the subset: \\x without two hex digits at 0: /\\x0@/' }
+    { fn: 'checkpattern', in: '\\x0G', out: 'pattern outside the subset: \\x without two hex digits at 0: /\\x0G/' }
+    { fn: 'checkpattern', in: '\\x0`', out: 'pattern outside the subset: \\x without two hex digits at 0: /\\x0`/' }
+    { fn: 'checkpattern', in: '\\x0g', out: 'pattern outside the subset: \\x without two hex digits at 0: /\\x0g/' }
+    { fn: 'checkpattern', in: '\\ud800', out: 'pattern outside the subset: half of a character past the BMP at 0: /\\ud800/' }
+    { fn: 'checkpattern', in: '\\udfff', out: 'pattern outside the subset: half of a character past the BMP at 0: /\\udfff/' }
+    { fn: 'checkpattern', in: '(a{0,100}){11}', out: 'pattern outside the subset: counts that multiply past 1000 at 0: /(a{0,100}){11}/' }
+    { fn: 'checkpattern', in: '((a{600})){2}', out: 'pattern outside the subset: counts that multiply past 1000 at 0: /((a{600})){2}/' }
+    { fn: 'checkpattern', in: '(a|b{600}|c){2}', out: 'pattern outside the subset: counts that multiply past 1000 at 0: /(a|b{600}|c){2}/' }
+    { fn: 'checkpattern', in: '((?:a{1000}){0}){2}', out: 'pattern outside the subset: counts that multiply past 1000 at 0: /((?:a{1000}){0}){2}/' }
+    { fn: 'checkpattern', in: '((){1000}){2}', out: 'pattern outside the subset: counts that multiply past 1000 at 0: /((){1000}){2}/' }
   ]
 
 
@@ -380,5 +418,9 @@ primary: pattern: {
     { fn: 'checkpattern', in: '\\/', out: '' }
     { fn: 'checkpattern', in: '/', out: '' }
     { fn: 'checkpattern', in: '[\\]\\[\\\\\\^]', out: '' }
+    { fn: 'checkpattern', in: 'a{9}', out: '' }
+    { fn: 'checkpattern', in: 'a{0,0}', out: '' }
+    { fn: 'checkpattern', in: '[\\x00-\\x00](\\x00)', out: '' }
+    { fn: 'checkpattern', in: '(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)', out: '' }
   ]
 }
