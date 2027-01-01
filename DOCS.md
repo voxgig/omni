@@ -165,7 +165,8 @@ values.
 ```
 
 - `true` - any error passes.
-- `"/pattern/"` - the error message must match the regular expression.
+- `"/pattern/"` - the error message must match the pattern, a regular
+  expression of the subset in [2.8](#28-patterns).
 - any other string - case-insensitive substring of the error message.
 
 If no error occurs, the entry fails with `expected error did not occur`.
@@ -208,7 +209,8 @@ Leaf matching rules, in order:
 2. `"__NULL__"` against a present null;
 3. `"__EXISTS__"` against any present value, including null;
 4. deep equality;
-5. `"/pattern/"` as a regular expression over the stringified base value;
+5. `"/pattern/"` as a pattern ([2.8](#28-patterns)) over the stringified
+   base value;
 6. any other string as a case-insensitive substring of the stringified
    base value;
 7. otherwise, deep equality of the two values.
@@ -325,6 +327,174 @@ cross-field rules — at most one of `in`/`args`/`ctx`, `err` never beside
 0.48.2 does not yet implement; the runner enforces those at run time and
 remains the authority on spec semantics either way.
 
+### 2.8 Patterns
+
+A string want, in `err` or at a `match` leaf, is a **pattern** when all of
+these hold:
+
+- its first UTF-16 code unit and its last are `/`;
+- at least one unit stands between them;
+- none of the units between them is a line end: U+000A, U+000D, U+2028,
+  or U+2029.
+
+What stands between the two slashes is the pattern's *source*. Every other
+string but the empty one is a **text**: it is found when it occurs in the
+value once both are lowered. So `"//"` is a text, and so is a want with a
+raw line end between its slashes, whose slashes are then searched for with
+the rest. The empty want is neither, and matches the empty string alone.
+
+In a JSON spec a backslash is written twice: `"/\\d+/"` holds the source
+`\d+`. `"\n"` there is a raw line end, so a pattern that means one spells
+it `"\\n"`.
+
+A text folds the letters A to Z in every port. A letter past ASCII is
+lowered as the port's language lowers it, or not at all
+([9](#9-per-port-variance)), so a text that every port must find holds no
+such letter that has a case.
+
+**Meaning.** A pattern is found when `new RegExp(source).test(text)` is
+true in JavaScript, with no flag. The text is the value itself when it is
+a string, and otherwise what `stringify` writes. Source and text are read
+as UTF-16 code units in every port, whatever the port's own strings are
+made of. A character past the Basic Multilingual Plane (BMP) is a *pair*
+of units, a high *half* and then a low one, so `/^..$/` matches the one
+character U+1F600 and `/^.$/` does not.
+
+**The subset.** A source must lie inside one subset of that language, the
+same in every port. It leaves out every source that `RegExp` reads one way
+with its `u` flag and another way without it, such as a brace that opens
+no count or an escaped letter that is no escape, and what the engines of
+other languages read in a way of their own or not at all. Terminals are
+UTF-16 units, and `HEX` is one hexadecimal digit of either case:
+
+```
+pattern     = alt
+alt         = seq *( "|" seq )                 ; a branch may be empty
+seq         = *term
+term        = assertion / atom [ count ]
+assertion   = "^" / "$" / "\b" / "\B"
+atom        = char / pair / "." / classescape / class / group
+group       = "(" alt ")" / "(?:" alt ")"
+count       = "*" / "+" / "?"
+            / "{" num "}" / "{" num ",}" / "{" num "," num "}"
+num         = 1*4DIGIT
+char        = rawchar / escape
+rawchar     = any unit but  ^ $ \ . * + ? ( ) [ ] { } |  and a half
+pair        = a high half, then a low half     ; takes no count
+escape      = "\t" / "\n" / "\v" / "\f" / "\r"
+            / "\x" 2HEX
+            / "\u" 4HEX                        ; not a half
+            / "\" one of  ^ $ \ . * + ? ( ) [ ] { } | /
+classescape = "\d" / "\D" / "\w" / "\W" / "\s" / "\S"
+class       = "[" [ "^" ] 1*member "]"
+member      = classchar [ "-" classchar ]      ; a range, its ends in order
+            / classescape
+            / "-"                              ; first or last member only
+classchar   = any unit but  \ ] [ -  and a half
+            / escape / "\-" / "\b"             ; "\b" is U+0008 here
+```
+
+A `/` inside a source stands for itself, with a backslash before it or
+without.
+
+Three bounds keep a pattern small. A count is at most 1000, in at most
+four digits. Groups nest at most 50 deep. The counts of nested repeats
+multiply to at most 1000, where `{m}` and `{m,n}` weigh their largest
+number, `{m,}` weighs `m`, and `*`, `+`, `?`, and a count of 0 weigh 1:
+`(a{10}){100}` is inside the subset and `(a{100}){11}` is not.
+
+| Construct | Meaning |
+|---|---|
+| the whole pattern | found when it matches at some position of the text; nothing is anchored unless the pattern says so |
+| a `char` | that unit; case is never folded |
+| a `pair` | its two units, in order |
+| `.` | any unit but U+000A, U+000D, U+2028, and U+2029 |
+| `\d`, `\D` | `0` to `9`; every other unit |
+| `\w`, `\W` | `A` to `Z`, `a` to `z`, `0` to `9`, and `_`; every other unit, so every letter past ASCII |
+| `\s`, `\S` | U+0009 to U+000D, U+0020, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, and U+FEFF; every other unit |
+| a class | the set of its members; with `^`, every unit not in the set, line ends and halves included |
+| `^`, `$` | the start and the end of the text; a line end inside the text is neither |
+| `\b`, `\B` | `\b` is where a `\w` unit stands on one side and none on the other, the two ends of the text counting as none; `\B` is everywhere else |
+| a group | what is inside it; `(x)` and `(?:x)` mean the same, since nothing reads a capture |
+| `x\|y` | either branch |
+| a count | that many of what it follows; only whether a match exists is reported, so greed cannot be seen. A turn that takes nothing ends the repeat, so `/^(a*)+$/` matches the empty text |
+
+The groups `escape`, `class`, `escapeclass`, `dot`, `anchor`, `boundary`,
+`group`, `count`, and `units` of the `pattern` section of
+[`spec/ext.aon`](spec/ext.aon) pin the meaning. Its `form`, `fold`, and
+`keys` groups pin what is a pattern, how a text folds, and the order a map
+is written in ([6](#6-failure-messages)).
+
+**Outside the subset.** Every port but boru carries the gate of the subset
+as a public function, `checkpattern` ([7](#7-the-api-per-port)). It takes
+a source and returns nothing when the source is inside the subset, and
+otherwise one sentence:
+
+```
+pattern outside the subset: <what> at <index>: /<source>/
+```
+
+`<index>` counts UTF-16 units from 0, and `<source>` is the source as it
+was handed over. The function never raises. A source with several faults
+gets one sentence, for the first fault the gate meets as it reads from the
+left, with two exceptions: a half that is not part of a pair is reported
+before anything else, and counts that multiply past 1000 are reported
+last, at index 0.
+
+`checkpattern` is handed a source, not a want. It looks for no slashes and
+takes any text: a raw line end is a character to it like any other, and
+is counted in the index. A want with a raw line end between its slashes is
+never a pattern, so the two differ only for a direct caller of
+`checkpattern`.
+
+| Outside | `<what>` |
+|---|---|
+| a lazy quantifier: `*?`, `+?`, `??`, `{m,n}?` | `a lazy quantifier (the greedy one matches the same texts)` |
+| lookaround, a named group, an inline flag: every group that opens with `(?` other than `(?:` | `a group that opens with (? and is not (?:` |
+| a backreference such as `\1` or `\k<n>`; `\0`; `\cX`; every other escaped letter or digit, such as `\a`, `\e`, `\z`, `\A`, `\h`, or `\p{L}`; an escaped punctuation mark that is no syntax character, such as `\#`, `\"`, or `\-` outside a class | `the escape \1`, with the character that was escaped |
+| `\x` without two hexadecimal digits after it; `\u` without four, so `\u{1F600}` too | `\x without two hex digits`, `\u without four hex digits` |
+| a half alone, raw or escaped as `\ud83d`; a pair escaped as `\ud83d\ude00` | `half of a character past the BMP` |
+| a pair in a class; a count directly after a pair | `a character past the BMP in a class`, `a quantifier on a character past the BMP (group it)` |
+| `{,n}`, and every other `{` after an atom that opens no count | `a { that opens no count (write \{)` |
+| a `{` with nothing before it to repeat | `a { with nothing to repeat (write \{)` |
+| a `}` or a `]` outside a class that closes nothing | `a } that closes nothing (write it with a backslash)`, `a ] that closes nothing (write it with a backslash)` |
+| a `)` that closes nothing; a group that does not close | `a ) that closes nothing`, `a group that does not close` |
+| `[]`, `[^]`, and a class whose first member is `]` | `a class with no member, or with ] as its first` |
+| a `[` inside a class, so a POSIX class such as `[[:alpha:]]` too | `a [ in a class (write \[)` |
+| a class that does not end | `a class that does not end` |
+| in a class, a hyphen that is not the first member, the last, or between two characters | `a hyphen in a class that is neither first, last nor between two characters`, `a hyphen after a range`, `a range to an unescaped hyphen` |
+| a range with a class escape at either end; a range whose ends are out of order | `a range from a class escape`, `a range to a class escape`, `a range out of order` |
+| a count on `^`, `$`, `\b`, or `\B`; on another count; on nothing | `a quantifier on an assertion`, `a quantifier on a quantifier`, `a quantifier with nothing to repeat` |
+| a count past 1000, or of more than four digits; `{m,n}` with `n` below `m`; nested counts that multiply past 1000 | `a count past 1000`, `a count out of order`, `counts that multiply past 1000` |
+| groups nested more than 50 deep | `groups nested past 50` |
+| a backslash as the last unit; the empty source | `a backslash at the end`, `an empty pattern` |
+
+The `refused` group pins every sentence, and `taken` pins sources at the
+edges of the subset that are inside it. An author writes the greedy
+quantifier for a lazy one, `\xHH` for a control character, `{0,n}` where
+`{,n}` was meant as a count, and a backslash before a brace or a bracket
+that stands for itself.
+
+**What a refusal does.** For a want that is a pattern outside the subset,
+`matchval` raises the port's error with `omni: ` before the sentence. Seven
+ports cannot raise there and answer no ([9](#9-per-port-variance)). The
+runner fails the entry, with the sentence as the reason
+([3](#3-runner-semantics), [6](#6-failure-messages)). boru has no gate, and
+hands a source to its engine as written; section 9 says what follows from
+that.
+
+**Checking a spec.** `make spec-check` runs
+[`tools/check-spec-patterns.js`](tools/check-spec-patterns.js) over omni's
+own specs. It reads every `err` and every text leaf of a `match`, and
+reports a pattern outside the subset in the gate's words, a want in
+slashes that holds a line end, and a text that holds a letter past ASCII
+that has a case. It takes spec files as arguments, so it checks any other
+spec the same way:
+
+```sh
+node tools/check-spec-patterns.js path/to/spec.json
+```
+
 
 ## 3. Runner semantics
 
@@ -376,6 +546,13 @@ group fails with `stale wait: <cause>`, so a cause that has been fixed
 cannot go unnoticed. Any failure of the entry is held, a hook's error
 from steps 2 and 3 included. Errors from the runner itself, such as
 `unknown fn` or `no test subject`, are never set aside.
+
+**Patterns.** A want that is a pattern outside the subset
+([2.8](#28-patterns)) fails its entry, with the gate's sentence as the
+reason. The want is read where it is used, in step 5 or at a `match` leaf,
+so after the subject has run and not when the spec loads. An `err` pattern
+is not read at all when no error occurs. The failure is the entry's own,
+like any other: `all` collects it and a `wait` holds it.
 
 **Ordering.** Entries run in spec order and the first failure stops the
 group, unless the `all` flag is set. Map key order is never significant
@@ -472,7 +649,15 @@ omni: <label>[<index>] (<id>): <reason>
 
 The `(<id>)` part appears only when the entry has an `id`. Reasons are
 `result mismatch`, `error mismatch`, `expected error did not occur`,
-`unexpected error`, `match failed at <path>`, and `stale wait: <cause>`.
+`unexpected error`, `match failed at <path>`, `stale wait: <cause>`, and
+`pattern outside the subset: <what> at <index>: /<source>/`
+([2.8](#28-patterns)). That last reason carries neither an `expected` nor
+an `actual` line, since the sentence names the want:
+
+```
+omni: fib[0]: pattern outside the subset: a lazy quantifier (the greedy one matches the same texts) at 6: /index+?/
+  entry:    {"err":"/index+?/","in":-3,"out":"__NULL__"}
+```
 
 Under the `all` flag the group raises one error whose first line is
 `omni: <label>: <n> of <m> entries failed`, followed by each failure in
@@ -481,6 +666,16 @@ the preceding format.
 Values are rendered by `stringify`: strings verbatim, everything else as
 compact JSON with map keys sorted. Sorting means the same failure prints
 the same text in a language with ordered maps and one without.
+
+Keys are sorted by their UTF-16 code units, in every port but boru
+([9](#9-per-port-variance)). So `"10"` comes before `"9"`, `"Z"` before
+`"a"`, and a key past the BMP, whose first unit is a half, before one
+from U+E000 up. Two spellings of one letter, such as U+00E9 and `e`
+followed by U+0301, are two keys. A pattern over a map relies on that
+order: the `keys` group of the `pattern` section of
+[`spec/ext.aon`](spec/ext.aon) pins it through `matchval`. A compiled spec
+reaches a port with its keys already in order, so each port's own test
+also pins it on a map built in code.
 
 
 ## 7. The API, per port
@@ -491,14 +686,49 @@ every name, in local casing;
 [`tools/check_parity.py`](tools/check_parity.py) enforces it.
 
 Runner: `makeRunner`, `runset`, `runsetflags`, `loadspec`, `resolvespec`,
-`fixjson`, `errify`, `match`, `matchval`, `nullmodifier`, `OmniError`,
-`SPECVERSION`, `CAPABILITIES`,
+`fixjson`, `errify`, `match`, `matchval`, `checkpattern`, `nullmodifier`,
+`OmniError`, `SPECVERSION`, `CAPABILITIES`,
 `NULLMARK`, `UNDEFMARK`, `EXISTSMARK`. Ports that cannot express one of
-these are listed, with a reason, in the tool's `EXEMPT` table - today only
+these are listed, with a reason, in the tool's `EXEMPT` table - today
 `OmniError`, in C, Zig and Lean, which all return failures rather than
-throwing them.
+throwing them, and `checkpattern` in boru, which carries no gate
+([9](#9-per-port-variance)).
 Utilities: `clone`, `deepequal`, `getpath`, `walk`, `jsonstr`,
 `stringify`, `pathify`.
+
+`checkpattern` takes the source of a pattern ([2.8](#28-patterns)) and
+returns nothing, or the sentence that refuses it. It is public wherever
+`matchval` is, and never raises. Its call and its nothing, port by port:
+
+| Port | Call | Nothing |
+|---|---|---|
+| TypeScript, JavaScript | `checkpattern(source)` | `undefined` |
+| Python | `checkpattern(source)` | `None` |
+| Ruby | `VoxgigOmni::Runner.checkpattern(source)` | `nil` |
+| PHP | `Runner::checkpattern($source)` | `null` |
+| Perl | `Voxgig::Omni::Runner::checkpattern($source)` | `undef` |
+| Go | `omni.CheckPattern(source)` | `""`: a sentence is never empty |
+| Rust | `checkpattern(source)`, an `Option<String>` | `None` |
+| Java | `Runner.checkpattern(source)` | `null` |
+| C | `omni_checkpattern(pool, source)`, the sentence from the pool | `NULL` |
+| C++ | `omni::checkpattern(source)`, a `std::optional<std::string>` | `std::nullopt` |
+| C# | `Runner.CheckPattern(source)` | `null` |
+| Kotlin | `checkpattern(source)` | `null` |
+| Scala | `Runner.checkpattern(source)`, an `Option[String]` | `None` |
+| Clojure | `(runner/checkpattern source)` | `nil` |
+| Lua | `runner.checkpattern(source)` | `nil` |
+| Zig | `checkpattern(alloc, source)`, a `!?[]const u8` whose one error comes from the allocator | `null` |
+| Swift | `checkpattern(source)` | `nil` |
+| Dart | `checkpattern(source)` | `null` |
+| Elixir | `Runner.checkpattern(source)` | `nil` |
+| OCaml | `checkpattern source`, a `string option` | `None` |
+| Haskell | `checkpattern source`, a `Maybe String` | `Nothing` |
+| Lean 4 | `checkpattern source`, an `Option String` | `none` |
+| boru | none | |
+
+Where a port keeps its gate in a source file of its own, the port's README
+names that file in its list of files. A consumer that copies a port's
+files, and does not take the port whole, takes that file too.
 
 ### TypeScript / JavaScript
 
@@ -926,15 +1156,21 @@ deliberate, documented limitation, not a bug to be fixed by diverging.
 |---|---|
 | PHP | JSON decodes to associative arrays, so an empty map and an empty list are the same value. |
 | Perl | Scalars are untyped: the string `"5"` and the number `5` are indistinguishable. Booleans come from `JSON::PP`. |
-| C | Failures are messages, not an error type - there is no `OmniError`. Regex is POSIX ERE; `\d`, `\w` and `\s` are translated, but lookaround and lazy quantifiers are not available. A pattern is matched in the `C` locale whatever the process has set, and a character past ASCII as its bytes: `.` and a negated class take one byte of it. A string is NUL-terminated, so a `\u0000` escape is a parse error rather than a character the value model would drop. |
+| C | Failures are messages, not an error type - there is no `OmniError`. A string is NUL-terminated, so a `\u0000` escape is a parse error rather than a character the value model would drop. |
 | Go | Map key order is not preserved (`encoding/json`). Order is never significant for equality. |
 | C, C++, Rust, Zig, Lua, OCaml, Haskell, Elixir, Swift, Lean | A lone surrogate escape, such as `"\ud800"` or a high surrogate with no low one after it, is a parse error: `bad JSON unicode escape (lone surrogate)`, or `error.SyntaxError` in Zig. Canonical `JSON.parse` keeps it as a lone UTF-16 unit, which a UTF-8 string cannot hold, so these ports refuse it rather than substitute U+FFFD or keep bytes that are not UTF-8. Java, Kotlin, Scala, Clojure and Dart hold UTF-16 strings and keep it, as canonical does. An escaped pair such as `"\ud83d\ude00"` is one character in all of them, equal to the literal. |
-| Rust | Maps are `BTreeMap`, so key order is sorted rather than insertion order. The regex engine supports the common subset: literals, classes, groups, alternation, `* + ? {m,n}`, `\d \w \s`, anchors. |
+| TypeScript, JavaScript, Dart, Java, Kotlin, Scala, Clojure, C#, Python, Perl, Haskell | A string can hold half of a pair alone. To a pattern it is a unit of the text like any other: `.`, `\W`, `\S`, `\D`, and a negated class take it. In a source the gate refuses it ([2.8](#28-patterns)). A spec that every port loads cannot hold one, as the preceding row says, so each of these ports pins both in its own test. |
+| Rust | Maps are `BTreeMap`, so key order is sorted rather than insertion order. |
 | Java, C++, C#, Kotlin, Swift | Numbers are all doubles, matching JSON. |
 | Python, Ruby, PHP | A whole number in a spec is read as an integer, not a double, and written as one: `9007199254740993` stays itself, where the canonical reads the nearest double and writes `9007199254740992`. PHP does so within 64 bits. A fraction or an exponent makes the number a double in all three. |
+| Python, Ruby, PHP, Lua, Dart, Perl, Lean | Negative zero. Canonical `JSON.parse` reads `-0`, `-0.0`, `-0e0`, and a number too small for a double, such as `-1e-400`, as negative zero. No function of omni shows the sign, in any port: `jsonstr` writes `0`, and `deepequal` holds the two zeros equal. A subject that is handed the number can see the sign, and there these ports part from the canonical. In Python, Ruby, PHP, Lua, and Dart a whole `-0` is the integer 0, which has no sign, and the other three spellings keep theirs. Perl keeps the sign of `-0.0` alone. Lean holds a number as a whole mantissa and an exponent, which has no negative zero. Elixir and Clojure hold the sign as the canonical does. The other ports were not measured for it. |
 | Elixir | Erlang has no infinite float. A number past the double range, such as `1e999`, which the canonical reads as `Infinity`, is read as the whole number 2^1024, or its negative. It is a number, every float is below it, it equals only itself, and `jsonstr` writes it `null`, as it writes any whole number that large. Arithmetic that mixes it with a float raises. |
 | Lua | Tables cannot hold `nil`, and an empty list and an empty map are the same table, so the port uses explicit `NULL`/`ABSENT` sentinels and tags every container with a metatable. |
-| Lua | A text `err` expectation folds the letters A to Z only, whatever the locale. Canonical `toLowerCase` folds every letter Unicode has, so `ÉTÉ` matches `été` there and not here. |
+| C, C++, PHP, Lua, Zig, OCaml, Lean | A text want folds the letters A to Z and no other. Canonical `toLowerCase` lowers every letter Unicode has, so `ÉTÉ` is found in `été` there and not in these seven. |
+| Ruby, Perl, Elixir, Go, Haskell, C#, Dart, Swift | A text want is lowered as the port's language lowers a string, which parts from canonical `toLowerCase` on a few letters. In all eight a capital sigma becomes `σ` wherever it stands, where the canonical writes `ς` at the end of a word: `ΟΔΥΣΣΕΎΣ` is found in `οδυσσεύς` there and not in these. Go, Haskell, and Dart lower U+0130, the capital dotted i, to `i` alone, where the canonical writes `i` and U+0307; C# leaves it as it is. Dart leaves the Cherokee capitals from U+13A0 and the Georgian capitals from U+1C90 as they are. Swift also searches by grapheme and takes canonically equivalent spellings for equal: U+00E9 is found in `e` followed by U+0301, and `e` alone is not. JavaScript, Python, Java, Kotlin, Scala, Clojure, and Rust gave the same answer as the canonical for every letter tried. |
+| Go, Rust, Swift, Haskell, Lean, C, Zig | `matchval` gives back a yes or a no and nothing else: a `bool`, an `int` in C, and in Zig a `!bool` whose error values carry no text. For a want that is a pattern outside the subset ([2.8](#28-patterns)) it answers no, where the other ports raise their error with the gate's sentence. `checkpattern` gives the sentence in these seven as everywhere, and the runner fails the entry with it. |
+| C, C++, Lua, Zig, OCaml, PHP, Elixir | A string is bytes, and a subject can hand back bytes that are not UTF-8. A pattern reads such a text, and `checkpattern` such a source, by the rule of the WHATWG decoder: a well-formed sequence is its one or two units, and an ill-formed run is one U+FFFD, the byte that ended the run being read again as a new start. So the bytes `E2 82` are one U+FFFD, and `ED A0 80`, a half spelled in three bytes, is three of them. A byte order mark is a character and is kept. No such text traps, raises, or loops, in a pattern or in a text want. A spec is UTF-8 and cannot hold such a text, so each of these ports holds one table of byte sequences in its own test. |
+| PHP, Java, Kotlin, Scala, Clojure, Swift | The engine of the port's language, which these ports hand a pattern to, backtracks, and keeps a limit of its own on a long text. The text measured is `a`, then `x` many times, then `b`. PCRE gives up on `/(a\|x)*b/` and on `/^a(x\|y)*b$/` against 10,000 units or more of it, though not against 1,000, and the PHP port answers no. `java.util.regex` overflows its stack on the same two at the same lengths, which reaches the caller as a `StackOverflowError`. `NSRegularExpression` answers no for those two and for `/^(ax*)+b$/` against a million units. The other ports answer all three as the canonical does, against a million units too. No entry of the corpus holds a text that long. |
 | Zig | Error values carry no payload, so failures are returned as messages - there is no `OmniError`. For the same reason, spec-load refusals ([2.7](#27-format-versions)) surface as distinct typed errors (`error.MalformedOmniVersion`, `error.UnsupportedSpecVersion`, `error.MalformedOmniRequires`, `error.UnsupportedCapability`) rather than the canonical message strings. The failure modes are one-for-one; only the rendering differs. |
 | Lean | Checks are pure: failures are returned as `Except String`, so there is no `OmniError`. The regex matcher is a `partial def`. |
 | Clojure, Elixir, Scala, Lean | Map key order is not preserved (or is sorted). Order is never significant for equality. |
@@ -948,7 +1184,25 @@ deliberate, documented limitation, not a bug to be fixed by diverging.
 | Haskell | A value tied in a knot (`let ctx = JMap [("self", ctx)]`) is cyclic, but pure code cannot tell it from an infinite tree, so `jsonstr` renders it without end. A spec value is never built that way. |
 | Rust, C++, Swift, Scala, Clojure, Elixir, Lean | A value owns its children or is immutable, so it cannot reach itself: `jsonstr` carries no cycle guard because no cycle can arise. In Rust, C++, Zig, OCaml, Haskell, Lean and C, `errify` receives a message ([4](#4-the-provider)), and in Swift, Scala and Kotlin a subject can throw only an error type, so an error-shaped map never reaches it there. |
 | C, Zig, OCaml | `jsonstr` distinguishes ancestors by address: the node pointer in C, the address of the storage a copied array or object header shares in Zig, and physical equality in OCaml, where a recursive value definition builds the cycle. |
-| boru | One `none` plays both JSON null and "no value", so under `null: false` an entry with no `out` is satisfied by a null result as well as by no result - canonical `deepequal` holds those apart (*"undefined and null are distinct"*) and reports a mismatch for the first. Under `null: true` the question does not arise: both sides become `__NULL__` first. The regex engine behind `mini re` is RE2, so a `/.../` match leaf using a backreference or lookaround cannot behave as it does in TypeScript; the common subset - literals, classes, groups, alternation, `* + ? {m,n}`, `\d \w \s`, anchors - is what is available, as in Rust and C. |
+| boru | One `none` plays both JSON null and "no value", so under `null: false` an entry with no `out` is satisfied by a null result as well as by no result - canonical `deepequal` holds those apart (*"undefined and null are distinct"*) and reports a mismatch for the first. Under `null: true` the question does not arise: both sides become `__NULL__` first. The port is out of the test sweep until its engine has a release, and carries no gate: it has no `checkpattern`. A want of more than two characters with a slash at each end is a pattern there, whether or not a line end stands between them, and its source goes as written to `mini re`, whose engine is RE2. So a pattern outside the subset ([2.8](#28-patterns)) is not refused: what boru answers for any pattern, inside the subset or outside it, is RE2's reading of the source. A text is lowered by `StringUtil.lower` and a map's keys are ordered by boru's `sort`; neither was measured against the canonical. |
+
+**Why a pattern is held to a subset.** A `/pattern/` used to go to each
+port's own engine as written, and no two of those engines read the same
+language. One source was a count in one port and a text in the next, a
+class took a letter past ASCII in some and not in others, and a text was
+matched by code point, by byte, or by UTF-16 unit. A spec could pass in
+one port and fail in another with neither being wrong by its own rules.
+
+The subset of [2.8](#28-patterns) is what can be made to mean one thing
+everywhere. TypeScript, JavaScript, and Dart hand the source to `RegExp`,
+whose language the subset is cut from. Python, Perl, Ruby, PHP, Elixir,
+Go, Java, Kotlin, Scala, Clojure, C#, and Swift write a new pattern for
+their language's engine from the parsed source, so that no engine's own
+reading of an escape, a class, or a brace reaches the answer. C, C++,
+Rust, Zig, Haskell, Lean, Lua, and OCaml have no engine that will do, and
+carry one small matcher that walks the text once and never backtracks.
+What is outside the subset is refused and not matched, because a refusal
+is the same in every port and a guess is not.
 
 Everything else - entry semantics, sentinels, match rules, flag behaviour,
 failure text - is *intended* to be identical across all twenty-four ports,

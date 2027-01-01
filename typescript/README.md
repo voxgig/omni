@@ -72,6 +72,9 @@ build` has run.
 | `test/fib.ts` | the system under test: a tiny Fibonacci library |
 | `test/fib.test.ts` | the shared conformance suite, plus runner self-checks |
 
+`src/Runner.ts` imports `src/Pattern.ts`, so a consumer that copies this
+port's files takes that file too.
+
 ## Notes
 
 - Zero runtime dependencies. `typescript` and `@types/node` are dev-only.

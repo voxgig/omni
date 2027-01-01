@@ -34,6 +34,9 @@ A subject is `dynamic Function(List<dynamic> args)`.
 | `test/fib.dart` | the system under test |
 | `test/run.dart` | the shared conformance suite |
 
+`lib/runner.dart` imports `lib/pattern.dart`, so a consumer that copies
+this port's files takes that file too.
+
 ## Notes
 
 - Standard library only: `dart:convert` for parsing, `RegExp` for

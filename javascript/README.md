@@ -60,6 +60,9 @@ suite, struct's own corpus, omni's runner.
 | `test/fib.js` | the system under test |
 | `test/fib.test.js` | the shared conformance suite |
 
+`src/runner.js` requires `src/pattern.js`, so a consumer that copies this
+port's files takes that file too.
+
 ## Notes
 
 - A `/pattern/` want is matched by `RegExp` with no flag, after
