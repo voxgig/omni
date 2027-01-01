@@ -579,6 +579,142 @@ def testExtAll : Except String Unit := do
       "(.|\\n)*fib\\[2\\]: result mismatch")
   refuses (pack.runset (pack.set "g") (some FIB)) "^omni: fib\\[0\\]: result mismatch"
 
+/- ---- the pattern subset: spec/ext.json, section pattern ---- -/
+
+def MATCHVAL : Subject := fun args =>
+  match args with
+  | [want, value] => pure (some (jbool (matchval want value)))
+  | _ => throw "omni: matchval takes a want and a value"
+
+def CHECKPATTERN : Subject := fun args =>
+  match args with
+  | [some (.str source)] => pure (some (jstr ((checkpattern source).getD "")))
+  | _ => throw "omni: checkpattern takes one text"
+
+def patternprovider (matching checking : Subject) : Provider :=
+  Omni.provider (subject := some (fun name =>
+    match name with
+    | "matchval" => some matching
+    | "checkpattern" => some checking
+    | _ => none))
+
+/-- How many entries of a spec name one of the two subjects. -/
+partial def patternentries (val : Json) : Nat :=
+  let own := match jget (some val) "fn" with
+    | some (.str "matchval") | some (.str "checkpattern") => 1
+    | _ => 0
+  match val with
+  | .arr entries => entries.foldl (fun sum entry => sum + patternentries entry) 0
+  | .obj kvs => kvs.toArray.foldl (fun sum kv => sum + patternentries kv.2) own
+  | _ => 0
+
+/-- Every group of the section passes, and no entry is skipped. A subject is
+pure and keeps no count of its calls, so each group runs again on subjects that
+fail when they are called, and the failures are counted. -/
+def testPattern (spec : Json) : Except String Unit := do
+  let pack ← makeRunnerSpec spec (patternprovider MATCHVAL CHECKPATTERN) "pattern"
+  let called : Subject := fun _ => throw "called"
+  let counting ← makeRunnerSpec spec (patternprovider called called) "pattern"
+  let mut calls := 0
+  for (group, _) in (asmap (some pack.spec)).getD [] do
+    pack.runset (pack.set group) none
+    if let .error message := counting.runsetflags (counting.set group) { all := true } none then
+      calls := calls + (message.splitOn "unexpected error\n  actual:   called\n").length - 1
+  let entries := patternentries spec
+  unless 0 < entries && calls == entries do
+    throw s!"omni: {calls} of {entries} pattern entries ran"
+
+def outside (what : String) (index : Nat) (source : String) : String :=
+  s!"pattern outside the subset: {what} at {index}: /{source}/"
+
+def lazyquant : String := "a lazy quantifier (the greedy one matches the same texts)"
+def nocount : String := "a { that opens no count (write \\{)"
+
+def holds (good : Bool) (what : String) : Except String Unit :=
+  unless good do throw s!"omni: {what}"
+
+def fails (result : Except String Unit) (want : String) : Except String Unit :=
+  match result with
+  | .ok () => throw s!"omni: expected the failure: {want}"
+  | .error message => holds (message == want) s!"expected the failure: {want}\ngot: {message}"
+
+def testOutsideFailsEntry : Except String Unit := do
+  let pack ← extrunner (extv1 [] [
+    jmap [("in", jnum (-3)), ("err", jstr "/index+?/")],
+    jmap [("in", jnum 5), ("out", jnum 5), ("match", jmap [("out", jstr "/5{,2}/")])],
+    jmap [("in", jnum 6), ("out", jnum 8)]])
+  let first := "omni: fib[0]: " ++ outside lazyquant 6 "index+?" ++
+    "\n  entry:    {\"err\":\"/index+?/\",\"in\":-3,\"out\":\"__NULL__\"}"
+  let second := "omni: fib[1]: " ++ outside nocount 1 "5{,2}" ++
+    "\n  entry:    {\"in\":5,\"match\":{\"out\":\"/5{,2}/\"},\"out\":5}"
+  fails (pack.runsetflags (pack.set "g") { all := true } (some FIB))
+    s!"omni: fib: 2 of 3 entries failed\n{first}\n{second}"
+  fails (pack.runset (pack.set "g") (some FIB)) first
+
+def finds (want text : String) : Bool := matchval (some (jstr want)) (some (jstr text))
+
+def testOutsideAnswersNo : Except String Unit := do
+  holds (!finds "/a+?/" "aa") "/a+?/ was found in aa"
+  holds (!finds "/a{,3}/" "a{,3}") "/a{,3}/ was found in a{,3}"
+  holds (finds "/a+/" "aa") "/a+/ was not found in aa"
+  holds (regexFind "a+" "caab") "a+ was not found in caab"
+  holds (!regexFind "a+" "cb") "a+ was found in cb"
+  holds (!regexFind "a+?" "caab") "a+? was found in caab"
+  holds (!regexFind "" "") "an empty source was found"
+
+def testFormBeforeGate : Except String Unit := do
+  let between (gap : String) : String × String := (s!"/a{gap}+?/", s!"x/A{gap}+?/x")
+  for (want, text) in [("/a+?/", "/a+?/"), ("a+?", "xA+?x"), between "\n", between "\r",
+      between "\u2028", between "\u2029", ("//", "a//b")] do
+    holds (finds want text) s!"{jsonstr (some (jstr want))} was not found in {text}"
+
+def testCheckpattern : Except String Unit := do
+  holds (checkpattern "a+" == none) "a+ is in the subset"
+  holds (checkpattern "a+?" == some (outside lazyquant 2 "a+?")) "a+? is refused"
+  holds (checkpattern "" == some (outside "an empty pattern" 0 "")) "an empty source is refused"
+
+def testGateEdges : Except String Unit := do
+  let many (count : Nat) (text : String) : String := String.join (List.replicate count text)
+  let nest (opening : String) (depth : Nat) : String := many depth opening ++ "a" ++ many depth ")"
+  let long := many 70000 "a"
+  for source in ["a{0999}", "a{1000}", "a{0,1000}", "a{1000,}", "((a{10}){10}){10}",
+      "(a{0}){1000}", "(a{1000}){0}", "(a?){1000}", "(a{1000})*", nest "(" 50, nest "(?:" 50,
+      long ++ "b", "\\xff", "\\uffff", "\\u0000", "[\\x00-\\uffff]", "\\ud7ff\\ue000"] do
+    holds (checkpattern source == none) s!"refused: {(checkpattern source).getD ""}"
+  let past := "a count past 1000"
+  for (source, what, index) in [("a{1001}", past, 1), ("a{01000}", past, 1),
+      ("a{1000,1001}", past, 1), ("a{4294967297}", past, 1), ("a{9223372036854775807}", past, 1),
+      ("a{9223372036854775808}", past, 1), ("a{18446744073709551615}", past, 1),
+      ("a{18446744073709551617}", past, 1), ("a{99999999999999999999}", past, 1),
+      ("a{" ++ many 70000 "9" ++ "}", past, 1), ("a{2,1}", "a count out of order", 1),
+      ("((a{10}){10}){11}", "counts that multiply past 1000", 0),
+      ("(a{2}){501}", "counts that multiply past 1000", 0),
+      (nest "(" 51, "groups nested past 50", 50), (long ++ "+?", lazyquant, 70001)] do
+    holds (checkpattern source == some (outside what index source))
+      s!"expected {what} at {index}, got: {(checkpattern source).getD "nothing"}"
+
+  let thousand := many 1000 "a"
+  holds (finds "/^a{1000}$/" thousand) "a thousand of a"
+  holds (!finds "/^a{1000}$/" (many 999 "a")) "one short of a thousand"
+  holds (!finds "/^a{1000}$/" (many 1001 "a")) "one past a thousand"
+  holds (finds "/^((a{10}){10}){10}$/" thousand) "counts that multiply to a thousand"
+
+/-- A matcher that tries again from each failure, or calls itself once a unit,
+does not end on a text of this size. -/
+def testLongText (size : Nat) : Except String Unit := do
+  let text := String.mk ('a' :: (List.replicate size 'x' ++ ['b']))
+  for (want, found) in [("/^a.*b$/", true), ("/(a|x)*b/", true), ("/^[^b]*b$/", true),
+      ("/^(ax*)+b$/", true), ("/^a(x|y)*b$/", true), ("/\\d/", false), ("/^a[\\s\\S]*b$/", true),
+      ("/^a.*c$/", false)] do
+    holds (finds want text == found) s!"{want} on the long text"
+
+def testKeyOrder : Except String Unit := do
+  let got := jsonstr (some (jmap [("b", jnum 1), ("a", jnum 2), ("\uffee", jnum 3), ("😀", jnum 4),
+    ("10", jnum 5), ("9", jnum 6), ("\u00e9", jnum 7), ("e\u0301", jnum 8), ("Z", jnum 9)]))
+  let want := "{\"10\":5,\"9\":6,\"Z\":9,\"a\":2,\"b\":1,\"e\u0301\":8,\"\u00e9\":7," ++
+    "\"😀\":4,\"\uffee\":3}"
+  holds (got == want) s!"expected {want}, got {got}"
+
 def main (argv : List String) : IO UInt32 := do
   let only := argv.head?
   let counts ← IO.mkRef ({} : Counts)
@@ -664,6 +800,23 @@ def main (argv : List String) : IO UInt32 := do
   run "ext runner: a wait is found by an id the entry owns, never an inherited one"
     testExtWaitOwnId
   run "ext runner: all reports every failure at once" testExtAll
+
+  run "pattern" (testPattern (← loadspec (← specfile "ext.json")))
+  run "a want outside the subset fails its entry, with the gate's sentence" testOutsideFailsEntry
+  run "matchval and regexFind answer no for a pattern outside the subset" testOutsideAnswersNo
+  run "equality and the form of a want come before the gate" testFormBeforeGate
+  run "checkpattern answers with nothing or one sentence" testCheckpattern
+  run "the gate holds at the edges of a count, a depth and a length" testGateEdges
+  run "jsonstr: the keys of a map built in code go by UTF-16 unit" testKeyOrder
+
+  -- The size comes out of a reference, so that the work is done between the two
+  -- readings of the clock.
+  let size ← IO.mkRef 1000000
+  let longstart ← IO.monoMsNow
+  run "a text of a million units is matched in one pass" (testLongText (← size.get))
+  let longtook := (← IO.monoMsNow) - longstart
+  run "a text of a million units is matched inside a minute"
+    (if longtook < 60000 then pure () else throw s!"omni: the long text took {longtook} ms")
 
   let final ← counts.get
   IO.println s!"\n{final.pass} passed, {final.fail} failed"

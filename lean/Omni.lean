@@ -211,6 +211,15 @@ def quote (val : String) : String :=
     else ch.toString
   "\"" ++ (val.toList.map escape |> String.join) ++ "\""
 
+/-- The UTF-16 units of a text: a character past the BMP is two of them. -/
+private def units (text : String) : Array Nat :=
+  text.foldl
+    (fun out ch =>
+      let past := ch.toNat - 0x10000
+      if ch.toNat < 0x10000 then out.push ch.toNat
+      else (out.push (0xD800 + past / 0x400)).push (0xDC00 + past % 0x400))
+    #[]
+
 /-- Compact JSON text with map keys sorted, identical in every port. -/
 partial def jsonstr (val : Val) : String :=
   match val with
@@ -222,8 +231,10 @@ partial def jsonstr (val : Val) : String :=
   | some (.arr entries) =>
     "[" ++ String.intercalate "," (entries.toList.map (fun e => jsonstr (some e))) ++ "]"
   | some (.obj kvs) =>
-    -- Lean's object is key-ordered already, which is what omni wants.
-    let pairs := kvs.toArray.toList.map (fun kv => quote kv.1 ++ ":" ++ jsonstr (some kv.2))
+    -- By UTF-16 unit, as JavaScript sorts. Lean's object is ordered by code point.
+    let before (one two : String × Json) : Bool := (units one.1).toList < (units two.1).toList
+    let sorted := (kvs.toArray.map (fun kv => (kv.1, kv.2))).qsort before
+    let pairs := sorted.toList.map (fun (key, entry) => quote key ++ ":" ++ jsonstr (some entry))
     "{" ++ String.intercalate "," pairs ++ "}"
 
 /-- Strings verbatim, everything else as compact JSON. -/
@@ -311,230 +322,475 @@ partial def fixjson (val : Val) (donull : Bool) : Val :=
 def errify (message : String) : Json :=
   jmap [("name", jstr "Error"), ("message", jstr message)]
 
-/- ---- regex engine --------------------------------------------------
+/- ---- the pattern subset ---------------------------------------------
 
-Omni specs match error messages with `/pattern/` expectations, so every
-port needs a regex. Lean has none in its standard library, so omni carries
-this engine, a direct port of the Rust one (rust/src/regex.rs). -/
+A `/pattern/` want is held to one subset of regular expressions: a gate says
+whether a source is inside it, and a step engine finds a source in a text.
+Both read UTF-16 units, as a RegExp with no flag does. `DOCS.md` gives the
+grammar. -/
 
-inductive ClassItem : Type where
-  | char (ch : Char)
-  | range (low high : Char)
-  | digit (invert : Bool)
-  | word (invert : Bool)
-  | space (invert : Bool)
+private def maxcount : Nat := 1000
+private def maxdepth : Nat := 50
 
-inductive Node : Type where
-  | char (ch : Char)
-  | any
-  | cls (items : List ClassItem) (negated : Bool)
+private def ishigh (unit : Nat) : Bool := 0xD800 <= unit && unit <= 0xDBFF
+private def ishalf (unit : Nat) : Bool := 0xD800 <= unit && unit <= 0xDFFF
+
+/-- A set of units: ranges, with both ends of each in it. -/
+private abbrev Ranges := List (Nat × Nat)
+
+private def digitset : Ranges := [(0x30, 0x39)]
+private def wordset : Ranges := [(0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)]
+private def spaceset : Ranges :=
+  [(0x09, 0x0D), (0x20, 0x20), (0xA0, 0xA0), (0x1680, 0x1680), (0x2000, 0x200A),
+   (0x2028, 0x2029), (0x202F, 0x202F), (0x205F, 0x205F), (0x3000, 0x3000), (0xFEFF, 0xFEFF)]
+private def lineends : Ranges := [(0x0A, 0x0A), (0x0D, 0x0D), (0x2028, 0x2029)]
+
+private def inranges (ranges : Ranges) (unit : Nat) : Bool :=
+  ranges.any (fun (low, high) => low <= unit && unit <= high)
+
+private def complement (ranges : Ranges) : Ranges :=
+  let rec gaps (start : Nat) : Ranges → Ranges
+    | [] => if start <= 0xFFFF then [(start, 0xFFFF)] else []
+    | (low, high) :: rest =>
+      (if start < low then [(start, low - 1)] else []) ++ gaps (high + 1) rest
+  gaps 0 ranges
+
+/-- The set a set escape names by its letter, and whether the escape takes
+what is outside it. -/
+private def setof (letter : Char) : Ranges × Bool :=
+  (match letter.toLower with
+    | 'd' => digitset
+    | 'w' => wordset
+    | _ => spaceset,
+   letter.isUpper)
+
+/-- What a backslash may stand before to mean the character itself. -/
+private def syntaxchars : List Char := "^$\\.*+?()[]{}|/".toList
+
+private inductive Pat where
+  | char (unit : Nat)
+  | cls (ranges : Ranges) (negated : Bool)
   | start
   | stop
-  | seq (nodes : List Node)
-  | alt (branches : List Node)
-  | repeat (inner : Node) (min : Nat) (max : Option Nat) (greedy : Bool)
+  | boundary (negated : Bool)
+  | group (inner : Pat)
+  | seq (nodes : List Pat)
+  | alt (branches : List Pat)
+  | count (inner : Pat) (least : Nat) (most : Option Nat)
+  deriving Inhabited
 
-instance : Inhabited Node := ⟨.any⟩
-instance : Inhabited ClassItem := ⟨.char 'x'⟩
+/-- What is outside the subset, and the index of the unit it is at. -/
+private abbrev Refused := String × Nat
 
-private def escapeNode (escape : Char) : Node :=
-  match escape with
-  | 'd' => Node.cls [ClassItem.digit false] false
-  | 'D' => Node.cls [ClassItem.digit false] true
-  | 'w' => Node.cls [ClassItem.word false] false
-  | 'W' => Node.cls [ClassItem.word false] true
-  | 's' => Node.cls [ClassItem.space false] false
-  | 'S' => Node.cls [ClassItem.space false] true
-  | 'n' => Node.char '\n'
-  | 'r' => Node.char '\r'
-  | 't' => Node.char '\t'
-  | other => Node.char other
+private def refuse {α : Type} (what : String) (index : Nat) : Except Refused α :=
+  .error (what, index)
 
-private partial def parseClass (chars : List Char) : Option (Node × List Char) :=
-  let (negated, rest) :=
-    match chars with
-    | '^' :: more => (true, more)
-    | _ => (false, chars)
-  let rec collect (acc : List ClassItem) (first : Bool) (left : List Char)
-      : Option (Node × List Char) :=
-    match left with
-    | [] => none
-    | ']' :: more => if first then collect (ClassItem.char ']' :: acc) false more
-                     else some (Node.cls acc.reverse negated, more)
-    | '\\' :: escape :: more =>
-      let item :=
-        match escape with
-        | 'd' => ClassItem.digit false
-        | 'w' => ClassItem.word false
-        | 's' => ClassItem.space false
-        | 'n' => ClassItem.char '\n'
-        | 'r' => ClassItem.char '\r'
-        | 't' => ClassItem.char '\t'
-        | other => ClassItem.char other
-      collect (item :: acc) false more
-    | low :: '-' :: high :: more =>
-      if high == ']' then collect (ClassItem.char low :: acc) false ('-' :: high :: more)
-      else collect (ClassItem.range low high :: acc) false more
-    | ch :: more => collect (ClassItem.char ch :: acc) false more
-  collect [] true rest
+private def is (src : Array Nat) (pos : Nat) (ch : Char) : Bool := src[pos]? == some ch.toNat
 
-private partial def parseCount (chars : List Char) : Option (Nat × Option Nat × List Char) :=
-  let digits := chars.takeWhile Char.isDigit
-  let rest := chars.dropWhile Char.isDigit
-  if digits.isEmpty then none
-  else
-    let low := digits.asString.toNat!
-    match rest with
-    | '}' :: more => some (low, some low, more)
-    | ',' :: more =>
-      let highdigits := more.takeWhile Char.isDigit
-      let afterhigh := more.dropWhile Char.isDigit
-      match afterhigh with
-      | '}' :: final =>
-        some (low, (if highdigits.isEmpty then none else some highdigits.asString.toNat!), final)
-      | _ => none
-    | _ => none
+/-- The character at `pos` as a sentence names it: both halves of one past
+the BMP. -/
+private def named (src : Array Nat) (pos : Nat) : String :=
+  let unit := src.getD pos 0
+  let point :=
+    if ishigh unit then 0x10000 + (unit - 0xD800) * 0x400 + (src.getD (pos + 1) 0xDC00 - 0xDC00)
+    else unit
+  String.singleton (Char.ofNat point)
+
+private def hexdigit (ch : Char) : Option Nat :=
+  if '0' ≤ ch && ch ≤ '9' then some (ch.toNat - '0'.toNat)
+  else if 'a' ≤ ch && ch ≤ 'f' then some (ch.toNat - 'a'.toNat + 10)
+  else if 'A' ≤ ch && ch ≤ 'F' then some (ch.toNat - 'A'.toNat + 10)
+  else none
+
+/-- The value of `many` hex digits from `start`, if they are all there. -/
+private def hexval (src : Array Nat) (start many : Nat) : Option Nat :=
+  (List.range many).foldlM
+    (fun value step => do pure (value * 16 + (← hexdigit (Char.ofNat (← src[start + step]?)))))
+    0
+
+/-- An escape, read from just past its backslash: the unit of the character it
+writes and the index after it, or no unit where it names a set or an assertion,
+and the index of its letter. -/
+private def escaped (src : Array Nat) (inclass : Bool) (pos : Nat)
+    : Except Refused (Option Nat × Nat) :=
+  let opened := pos - 1
+  match src[pos]?.map Char.ofNat with
+  | none => refuse "a backslash at the end" opened
+  | some 't' => pure (some 0x09, pos + 1)
+  | some 'n' => pure (some 0x0A, pos + 1)
+  | some 'v' => pure (some 0x0B, pos + 1)
+  | some 'f' => pure (some 0x0C, pos + 1)
+  | some 'r' => pure (some 0x0D, pos + 1)
+  | some 'x' =>
+    match hexval src (pos + 1) 2 with
+    | some value => pure (some value, pos + 3)
+    | none => refuse "\\x without two hex digits" opened
+  | some 'u' =>
+    match hexval src (pos + 1) 4 with
+    | some value =>
+      if ishalf value then refuse "half of a character past the BMP" opened
+      else pure (some value, pos + 5)
+    | none => refuse "\\u without four hex digits" opened
+  | some ch =>
+    if syntaxchars.contains ch || (inclass && ch == '-') then pure (some ch.toNat, pos + 1)
+    else if ['d', 'D', 'w', 'W', 's', 'S'].contains ch then pure (none, pos)
+    else if inclass && ch == 'b' then pure (some 0x08, pos + 1)
+    else if !inclass && (ch == 'b' || ch == 'B') then pure (none, pos)
+    else refuse ("the escape \\" ++ named src pos) opened
+
+private def unended {α : Type} (opened : Nat) : Except Refused α :=
+  refuse "a class that does not end" opened
+
+/-- One member of the class that opened at `opened`: its unit, or the ranges of
+a set, and the index after it. -/
+private def classmember (src : Array Nat) (opened pos : Nat)
+    : Except Refused (Option Nat × Ranges × Nat) := do
+  let some unit := src[pos]? | unended opened
+  if is src pos '[' then
+    refuse "a [ in a class (write \\[)" pos
+  if ishigh unit then
+    refuse "a character past the BMP in a class" pos
+  if !is src pos '\\' then
+    return (some unit, [], pos + 1)
+  match ← escaped src true (pos + 1) with
+  | (some value, next) => return (some value, [], next)
+  | (none, letter) =>
+    let (set, outside) := setof (Char.ofNat (src.getD letter 0))
+    return (none, if outside then complement set else set, letter + 1)
+
+/-- A class, whose `[` is at `opened`. -/
+private def parseclass (src : Array Nat) (opened : Nat) : Except Refused (Pat × Nat) := do
+  let negated := is src (opened + 1) '^'
+  let first := if negated then opened + 2 else opened + 1
+  if is src first ']' then
+    refuse "a class with no member, or with ] as its first" opened
+  -- A hyphen with no class end after it, which would make a range.
+  let joins (pos : Nat) : Bool := is src pos '-' && !is src (pos + 1) ']'
+  let mut pos := first
+  let mut ranges : Ranges := []
+  while !is src pos ']' do
+    if pos != first && joins pos then
+      refuse "a hyphen in a class that is neither first, last nor between two characters" pos
+    if is src pos '-' then
+      ranges := (0x2D, 0x2D) :: ranges
+      pos := pos + 1
+    else
+      let (unit, set, next) ← classmember src opened pos
+      if !joins next then
+        ranges := unit.elim set (fun unit => [(unit, unit)]) ++ ranges
+        pos := next
+      else
+        let some low := unit | refuse "a range from a class escape" pos
+        if next + 1 == src.size then
+          unended opened
+        if is src (next + 1) '-' then
+          refuse "a range to an unescaped hyphen" (next + 1)
+        let (unit, _, after) ← classmember src opened (next + 1)
+        let some high := unit | refuse "a range to a class escape" (next + 1)
+        if high < low then
+          refuse "a range out of order" pos
+        -- The next character starts a new member, so a hyphen there would be a third end.
+        if joins after then
+          refuse "a hyphen after a range" after
+        ranges := (low, high) :: ranges
+        pos := after
+  return (.cls ranges negated, pos + 1)
+
+/-- A count, whose `{` is at `opened`: {m}, {m,} or {m,n}, digits only. -/
+private def parsecount (src : Array Nat) (opened : Nat)
+    : Except Refused ((Nat × Option Nat) × Nat) := do
+  let past := s!"a count past {maxcount}"
+  let nocount := "a { that opens no count (write \\{)"
+  -- A fifth digit is refused before the digits are read as a number.
+  let number (start : Nat) : Except Refused (Nat × Nat) := do
+    let mut pos := start
+    let mut value := 0
+    while inranges digitset (src.getD pos 0) do
+      if 4 <= pos - start then
+        refuse past opened
+      value := value * 10 + (src.getD pos 0 - 0x30)
+      pos := pos + 1
+    if pos == start then
+      refuse nocount opened
+    return (value, pos)
+
+  let (least, next) ← number (opened + 1)
+  let (most, last) ←
+    if !is src next ',' then pure (some least, next)
+    else if is src (next + 1) '}' then pure (none, next + 1)
+    else do
+      let (most, last) ← number (next + 1)
+      pure (some most, last)
+  if !is src last '}' then
+    refuse nocount opened
+  if most.getD least < least then
+    refuse "a count out of order" opened
+  if maxcount < most.getD least then
+    refuse past opened
+  return ((least, most), last + 1)
 
 mutual
 
-private partial def parseAlt (chars : List Char) : Option (Node × List Char) := do
-  let (first, rest) ← parseSeq chars
-  let rec branches (acc : List Node) (left : List Char) : Option (Node × List Char) :=
-    match left with
-    | '|' :: more => do
-      let (branch, rest) ← parseSeq more
-      branches (branch :: acc) rest
-    | _ => some (if acc.length == 1 then acc.head! else .alt acc.reverse, left)
-  branches [first] rest
+/-- `depth` is how many groups are open. -/
+private partial def parsealt (src : Array Nat) (depth start : Nat)
+    : Except Refused (Pat × Nat) := do
+  let (first, next) ← parseseq src depth start
+  let mut branches := [first]
+  let mut pos := next
+  while is src pos '|' do
+    let (branch, next) ← parseseq src depth (pos + 1)
+    branches := branch :: branches
+    pos := next
+  return (if branches.length == 1 then first else .alt branches.reverse, pos)
 
-private partial def parseSeq (chars : List Char) : Option (Node × List Char) :=
-  let rec collect (acc : List Node) (left : List Char) : Option (Node × List Char) :=
-    match left with
-    | [] => some (.seq acc.reverse, [])
-    | '|' :: _ => some (.seq acc.reverse, left)
-    | ')' :: _ => some (.seq acc.reverse, left)
-    | _ => do
-      let (atom, rest) ← parseAtom left
-      let (node, more) ← parseRepeat atom rest
-      collect (node :: acc) more
-  collect [] chars
+private partial def parseseq (src : Array Nat) (depth start : Nat)
+    : Except Refused (Pat × Nat) := do
+  let mut nodes := []
+  let mut pos := start
+  while pos < src.size && !is src pos '|' && !is src pos ')' do
+    let (node, next) ← parseterm src depth pos
+    nodes := node :: nodes
+    pos := next
+  return (.seq nodes.reverse, pos)
 
-private partial def parseRepeat (atom : Node) (chars : List Char) : Option (Node × List Char) :=
-  let build (min : Nat) (max : Option Nat) (rest : List Char) : Option (Node × List Char) :=
-    match rest with
-    | '?' :: more => some (.repeat atom min max false, more)
-    | _ => some (.repeat atom min max true, rest)
-  match chars with
-  | '*' :: rest => build 0 none rest
-  | '+' :: rest => build 1 none rest
-  | '?' :: rest => build 0 (some 1) rest
-  | '{' :: rest =>
-    match parseCount rest with
-    | some (min, max, more) => build min max more
-    | none => some (atom, chars)
-  | _ => some (atom, chars)
+private partial def parseterm (src : Array Nat) (depth start : Nat)
+    : Except Refused (Pat × Nat) := do
+  let (atom, pos) ← parseatom src depth start
+  let ((least, most), next) ←
+    if is src pos '*' then pure ((0, none), pos + 1)
+    else if is src pos '+' then pure ((1, none), pos + 1)
+    else if is src pos '?' then pure ((0, some 1), pos + 1)
+    else if is src pos '{' then parsecount src pos
+    else return (atom, pos)
+  if atom matches .start | .stop | .boundary _ then
+    refuse "a quantifier on an assertion" pos
+  if is src next '?' then
+    refuse "a lazy quantifier (the greedy one matches the same texts)" next
+  if is src next '*' || is src next '+' || is src next '{' then
+    refuse "a quantifier on a quantifier" next
+  return (.count atom least most, next)
 
-private partial def parseAtom (chars : List Char) : Option (Node × List Char) :=
-  match chars with
-  | [] => none
-  | '(' :: rest => do
-    let inner := match rest with
-      | '?' :: ':' :: more => more
-      | _ => rest
-    let (node, more) ← parseAlt inner
-    match more with
-    | ')' :: final => some (node, final)
-    | _ => none
-  | '[' :: rest => parseClass rest
-  | '.' :: rest => some (.any, rest)
-  | '^' :: rest => some (.start, rest)
-  | '$' :: rest => some (.stop, rest)
-  | '\\' :: escape :: rest => some (escapeNode escape, rest)
-  | ch :: rest => some (.char ch, rest)
-
-end
-
-private def isWordChar (ch : Char) : Bool := ch.isAlphanum || ch == '_'
-
-private def classMatch (items : List ClassItem) (negated : Bool) (ch : Char) : Bool :=
-  let hit := items.any fun item =>
-    match item with
-    | .char want => ch == want
-    | .range low high => low ≤ ch && ch ≤ high
-    | .digit invert => ch.isDigit != invert
-    | .word invert => isWordChar ch != invert
-    | .space invert => ch.isWhitespace != invert
-  hit != negated
-
-mutual
-
-private partial def matchNode (node : Node) (text : Array Char) (pos : Nat)
-    (cont : Nat → Bool) : Bool :=
-  match node with
-  | .char want => pos < text.size && text[pos]! == want && cont (pos + 1)
-  | .any => pos < text.size && cont (pos + 1)
-  | .cls items negated =>
-    pos < text.size && classMatch items negated text[pos]! && cont (pos + 1)
-  | .start => pos == 0 && cont pos
-  | .stop => pos == text.size && cont pos
-  | .seq nodes => matchSeq nodes text pos cont
-  | .alt branches => branches.any (fun branch => matchNode branch text pos cont)
-  | .repeat inner min max greedy => matchRepeat inner min max greedy 0 text pos cont
-
-private partial def matchSeq (nodes : List Node) (text : Array Char) (pos : Nat)
-    (cont : Nat → Bool) : Bool :=
-  match nodes with
-  | [] => cont pos
-  | head :: rest => matchNode head text pos (fun next => matchSeq rest text next cont)
-
-private partial def matchRepeat (inner : Node) (min : Nat) (max : Option Nat) (greedy : Bool)
-    (count : Nat) (text : Array Char) (pos : Nat) (cont : Nat → Bool) : Bool :=
-  let canmore := match max with
-    | some limit => count < limit
-    | none => true
-  let takemore := fun _ =>
-    canmore && matchNode inner text pos (fun next =>
-      -- A zero-width repeat would loop forever.
-      next > pos && matchRepeat inner min max greedy (count + 1) text next cont)
-  let stopnow := fun _ => count >= min && cont pos
-  if greedy then takemore () || stopnow () else stopnow () || takemore ()
+private partial def parseatom (src : Array Nat) (depth pos : Nat)
+    : Except Refused (Pat × Nat) := do
+  let unit := src.getD pos 0
+  match Char.ofNat unit with
+  | '(' =>
+    let marked := is src (pos + 1) '?'
+    if marked && !is src (pos + 2) ':' then
+      refuse "a group that opens with (? and is not (?:" pos
+    if maxdepth <= depth then
+      refuse s!"groups nested past {maxdepth}" pos
+    let (inner, next) ← parsealt src (depth + 1) (if marked then pos + 3 else pos + 1)
+    if !is src next ')' then
+      refuse "a group that does not close" pos
+    return (.group inner, next + 1)
+  | '[' => parseclass src pos
+  | '.' => return (.cls lineends true, pos + 1)
+  | '^' => return (.start, pos + 1)
+  | '$' => return (.stop, pos + 1)
+  | '\\' =>
+    match ← escaped src false (pos + 1) with
+    | (some value, next) => return (.char value, next)
+    | (none, letter) =>
+      if is src letter 'b' || is src letter 'B' then
+        return (.boundary (is src letter 'B'), letter + 1)
+      let (set, outside) := setof (Char.ofNat (src.getD letter 0))
+      return (.cls set outside, letter + 1)
+  | '*' | '+' | '?' => refuse "a quantifier with nothing to repeat" pos
+  | '{' => refuse "a { with nothing to repeat (write \\{)" pos
+  | '}' | ']' =>
+    refuse ("a " ++ named src pos ++ " that closes nothing (write it with a backslash)") pos
+  | _ =>
+    if !ishigh unit then
+      return (.char unit, pos + 1)
+    -- Its two units, in order. A quantifier here would repeat the second alone.
+    if ['*', '+', '?', '{'].any (is src (pos + 2)) then
+      refuse "a quantifier on a character past the BMP (group it)" (pos + 2)
+    return (.seq [.char unit, .char (src.getD (pos + 1) 0)], pos + 2)
 
 end
 
-/-- Is the pattern found anywhere in the text? -/
-def regexFind (pattern text : String) : Bool :=
-  match parseAlt pattern.toList with
-  | some (root, []) =>
-    let chars := text.toList.toArray
-    (List.range (chars.size + 1)).any (fun start => matchNode root chars start (fun _ => true))
+/-- Counts multiply through nesting, and the product has a ceiling of its own. -/
+private partial def weigh (room : Nat) : Pat → Except Refused Unit
+  | .count inner least most => do
+    let times := most.getD least
+    if room < times then
+      refuse s!"counts that multiply past {maxcount}" 0
+    weigh (if 0 < times then room / times else room) inner
+  | .group inner => weigh room inner
+  | .seq nodes | .alt nodes => nodes.forM (weigh room)
+  | _ => pure ()
+
+/-- The tree of a source given as units, or what is outside the subset. -/
+private def readunits (src : Array Nat) : Except Refused Pat := do
+  if src.isEmpty then
+    refuse "an empty pattern" 0
+  let (root, pos) ← parsealt src 0 0
+  if pos < src.size then
+    refuse "a ) that closes nothing" pos
+  weigh maxcount root
+  return root
+
+/-- The tree of a source, or the sentence that says why it is outside the
+subset. -/
+private def readpattern (source : String) : Except String Pat :=
+  (readunits (units source)).mapError fun (what, index) =>
+    s!"pattern outside the subset: {what} at {index}: /{source}/"
+
+/-- Nothing when the source is in the pattern subset, otherwise one sentence
+that says why not. -/
+def checkpattern (source : String) : Option String :=
+  match readpattern source with
+  | .ok _ => none
+  | .error sentence => some sentence
+
+private inductive Step where
+  | char (unit : Nat)
+  | cls (ranges : Ranges) (negated : Bool)
+  | start
+  | stop
+  | boundary (negated : Bool)
+  | split (one other : Nat)
+  | jump (target : Nat)
+  | found
+  deriving Inhabited
+
+/-- The steps of a tree, after those already in `prog`. A count is written out
+turn by turn, and a split before the step it jumps past is known. -/
+private partial def steps (prog : Array Step) : Pat → Array Step
+  | .char unit => prog.push (.char unit)
+  | .cls ranges negated => prog.push (.cls ranges negated)
+  | .start => prog.push .start
+  | .stop => prog.push .stop
+  | .boundary negated => prog.push (.boundary negated)
+  | .group inner => steps prog inner
+  | .seq nodes => nodes.foldl steps prog
+  | .alt branches => Id.run do
+    let mut prog := prog
+    let mut jumps := []
+    for branch in branches.dropLast do
+      let split := prog.size
+      prog := steps (prog.push .found) branch
+      jumps := prog.size :: jumps
+      prog := prog.push .found
+      prog := prog.set! split (.split (split + 1) prog.size)
+    prog := steps prog (branches.getLastD (.seq []))
+    for jump in jumps do
+      prog := prog.set! jump (.jump prog.size)
+    return prog
+  | .count inner least most => Id.run do
+    let mut prog := prog
+    for _ in [0:least] do
+      prog := steps prog inner
+    let mut splits := []
+    for _ in [least:most.getD (least + 1)] do
+      splits := prog.size :: splits
+      prog := steps (prog.push .found) inner
+    if most.isNone then
+      prog := prog.push (.jump (splits.headD 0))
+    for split in splits do
+      prog := prog.set! split (.split (split + 1) prog.size)
+    return prog
+
+private def isword (text : Array Nat) (pos : Nat) : Bool :=
+  text[pos]?.any (inranges wordset)
+
+/-- `live` with the steps on `stack` added at a position, and those they lead to
+that take no character: none once the last step is one of them. A step is marked
+with the position after the one it was last added at. -/
+private partial def addsteps (prog : Array Step) (text : Array Nat) (pos : Nat)
+    (stack : List Nat) (mark live : Array Nat) : Option (Array Nat × Array Nat) :=
+  match stack with
+  | [] => some (mark, live)
+  | pc :: rest =>
+    if mark[pc]! == pos + 1 then addsteps prog text pos rest mark live
+    else
+      let mark := mark.set! pc (pos + 1)
+      let passing (passes : Bool) : List Nat := if passes then (pc + 1) :: rest else rest
+      match prog[pc]! with
+      | .found => none
+      | .jump target => addsteps prog text pos (target :: rest) mark live
+      | .split one other => addsteps prog text pos (one :: other :: rest) mark live
+      | .start => addsteps prog text pos (passing (pos == 0)) mark live
+      | .stop => addsteps prog text pos (passing (pos == text.size)) mark live
+      | .boundary negated =>
+        let atedge := (0 < pos && isword text (pos - 1)) != isword text pos
+        addsteps prog text pos (passing (atedge != negated)) mark live
+      | .char _ | .cls _ _ => addsteps prog text pos rest mark (live.push pc)
+
+private def takes (step : Step) (unit : Nat) : Bool :=
+  match step with
+  | .char want => unit == want
+  | .cls ranges negated => inranges ranges unit != negated
   | _ => false
 
-/-- Match one leaf: /regex/ or case-insensitive substring for strings. -/
-def matchval (check base : Val) : Bool :=
-  if deepequal check base then true
+/-- Is the pattern found anywhere in the text? The units are read once, left to
+right, holding the steps that are live. -/
+private def finds (root : Pat) (text : Array Nat) : Bool := Id.run do
+  let prog := (steps #[] root).push .found
+  let mut mark := prog.map (fun _ => 0)
+  let mut live := #[]
+  for pos in [0:text.size + 1] do
+    -- A new thread at every position: the pattern may be found anywhere.
+    let some (started, now) := addsteps prog text pos [0] mark live | return true
+    mark := started
+    live := #[]
+    if let some unit := text[pos]? then
+      for pc in now do
+        if takes prog[pc]! unit then
+          let some (moved, next) := addsteps prog text (pos + 1) [pc + 1] mark live | return true
+          mark := moved
+          live := next
+  return false
+
+/-- Is the pattern found anywhere in the text? No for a source outside the
+subset. -/
+def regexFind (pattern text : String) : Bool :=
+  match readpattern pattern with
+  | .ok root => finds root (units text)
+  | .error _ => false
+
+/-- The source of a want that has the form of a pattern: a slash at each end, a
+character or more between them, and no line end among those. -/
+private def sourceof (want : String) : Option String :=
+  match want.toList with
+  | '/' :: rest =>
+    let source := rest.dropLast
+    if rest.getLast? == some '/' && !source.isEmpty &&
+        !source.any (fun ch => inranges lineends ch.toNat) then
+      some (String.mk source)
+    else none
+  | _ => none
+
+/-- Whether the want is found in the value, or the gate's sentence for a pattern
+outside the subset. -/
+private def matchleaf (check base : Val) : Except String Bool :=
+  if deepequal check base then pure true
   else
     let want :=
       match asstr check with
       | some text => if text == undefmark || text == nullmark then none else check
       | none => check
     if isnone want then
-      isnone base || asstr base == some nullmark
+      pure (isnone base || asstr base == some nullmark)
     else
       match asstr want with
       -- An empty want is not a wildcard: the empty string is a substring of
       -- everything, so `match:{out:""}` (or `err:""`) would accept any value.
-      | some "" => asstr base == some ""
+      | some "" => pure (asstr base == some "")
       | some text =>
         let basestr := stringify base
-        if text.length > 2 && text.startsWith "/" && text.endsWith "/" then
-          -- Through the char list rather than `dropRight`: that one is
-          -- deprecated by v4.32 and now answers a `String.Slice`, which is a
-          -- different type, so a consumer on a newer toolchain cannot build
-          -- this. `String.mk` and `List.dropLast` are stable across both.
-          regexFind (String.mk (text.toList.drop 1 |>.dropLast)) basestr
-        else
-          (basestr.toLower.splitOn text.toLower).length > 1
-      | none => deepequal want base
+        match sourceof text with
+        | some source => do pure (finds (← readpattern source) (units basestr))
+        | none => pure ((basestr.toLower.splitOn text.toLower).length > 1)
+      | none => pure (deepequal want base)
+
+/-- Match one leaf: /pattern/ or case-insensitive substring for strings. A
+pattern outside the subset is found in nothing: `checkpattern` says why. -/
+def matchval (check base : Val) : Bool :=
+  match matchleaf check base with
+  | .ok verdict => verdict
+  | .error _ => false
 
 /-- Convert NULLMARK sentinels back into real nulls. -/
 def nullmodifier (val : Val) : Val :=
@@ -738,6 +994,11 @@ private def failure (label : String) (index : Nat) (entry : Json) (reason : Stri
     | none => head
   head ++ s!"\n  entry:    {stringify (some (entrysummary entry))}"
 
+/-- The runner's own use of a want: a pattern the gate refuses fails the entry. -/
+private def wantfound (label : String) (index : Nat) (entry : Json) (check base : Val)
+    : Except String Bool :=
+  (matchleaf check base).mapError (fun sentence => failure label index entry sentence none none)
+
 private def iswait (wait : Val) : Bool :=
   match asstr (jget wait "cause") with
   | some cause => cause != ""
@@ -857,7 +1118,7 @@ private partial def matchcheck (label : String) (index : Nat) (entry check base 
     else if isabsent baseval then
       throw (failure label index entry s!"match failed at {place}"
         (some (stringify leafval)) (some "absent"))
-    else if matchval leafval baseval then
+    else if ← wantfound label index entry leafval baseval then
       pure ()
     else
       throw (failure label index entry s!"match failed at {place}"
@@ -912,7 +1173,10 @@ private def handleerror (label : String) (index : Nat) (entry : Json) (message :
     | some (.bool true) => true
     | _ => false
 
-  if istrue || matchval entryerr (some (jstr message)) then
+  let matched ←
+    if istrue then pure true else wantfound label index entry entryerr (some (jstr message))
+
+  if matched then
     if let some checkval := jget (some entry) "match" then
       let base := jmap [
         ("in", (jget (some entry) "in").getD Json.null),
@@ -1154,12 +1418,6 @@ def makeRunnerSpec (alltests : Json) (provider : Provider) (name : String)
   pure { spec := spec, subject := resolvesubject name provider, client := provider,
          clients := clients, name := name, specversion := specversion,
          requires := resolverequires alltests }
-
-private def hexdigit (ch : Char) : Option Nat :=
-  if '0' ≤ ch && ch ≤ '9' then some (ch.toNat - '0'.toNat)
-  else if 'a' ≤ ch && ch ≤ 'f' then some (ch.toNat - 'a'.toNat + 10)
-  else if 'A' ≤ ch && ch ≤ 'F' then some (ch.toNat - 'A'.toNat + 10)
-  else none
 
 private def hex4 : List Char → Option (Nat × List Char)
   | a :: b :: c :: d :: rest => do
