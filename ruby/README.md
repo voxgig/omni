@@ -52,6 +52,9 @@ and struct models absence with `VoxgigStruct::UNDEF` where omni uses
 | `test/fib.rb` | the system under test |
 | `test/test_fib.rb` | the shared conformance suite |
 
+`lib/voxgig_omni/runner.rb` requires `lib/voxgig_omni/pattern.rb`, so a
+consumer that copies this port's files takes that file too.
+
 ## Notes
 
 - Standard library only (`json`, `minitest`).

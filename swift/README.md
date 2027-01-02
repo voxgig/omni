@@ -36,6 +36,9 @@ A subject is `([Json]) throws -> Json`.
 | `Sources/OmniTest/Ext.swift` | the extended corpus, with every group of its `pattern` section |
 | `Sources/OmniTest/Pattern.swift` | what the corpus cannot hold about a pattern and a map's keys |
 
+`Sources/Omni/Runner.swift` calls into `Sources/Omni/Pattern.swift`, so a
+consumer that copies this port's files takes that file too.
+
 ## Notes
 
 - The port carries its own `Json` enum and parser rather than using

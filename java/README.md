@@ -35,6 +35,9 @@ A subject is `Object call(Object... args) throws Exception`.
 | `test/Fib.java` | the system under test |
 | `test/FibTest.java` | the shared conformance suite |
 
+`Runner.java` calls into `Subset.java`, so a consumer that copies this port's
+files takes that file too.
+
 ## Notes
 
 - No Gson, no Jackson, no JUnit. `Json.java` parses into

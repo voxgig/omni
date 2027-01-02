@@ -48,6 +48,9 @@ with `err`.
 | `ext_test.go` | the extended corpus, with every group of its `pattern` section |
 | `pattern_test.go` | what the corpus cannot hold about a pattern |
 
+`omni.go` calls into `pattern.go`, so a consumer that copies this port's files
+takes that file too.
+
 ## Notes
 
 - Standard library only (`encoding/json`, `regexp`).

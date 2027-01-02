@@ -33,6 +33,9 @@ failing entry as a *failure* rather than an error.
 | `tests/fib.py` | the system under test |
 | `tests/test_fib.py` | the shared conformance suite |
 
+`voxgig_omni/runner.py` imports `voxgig_omni/pattern.py`, so a consumer that
+copies this port's files takes that file too.
+
 ## Notes
 
 - Standard library only.

@@ -34,6 +34,9 @@ A subject is `(List<Json>) -> Json`.
 | `test/Fib.kt` | the system under test |
 | `test/Main.kt` | the shared conformance suite |
 
+`src/Runner.kt` calls into `src/Subset.kt`, so a consumer that copies this
+port's files takes that file too.
+
 ## Notes
 
 - No kotlinx.serialization, no Gson: `Json.kt` is a sealed class plus a

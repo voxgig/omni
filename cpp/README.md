@@ -40,6 +40,9 @@ failure by throwing - `what()` is the message an `err` expectation matches.
 | `test/fib.hpp` | the system under test |
 | `test/run.cpp` | the shared conformance suite |
 
+`src/omni.hpp` includes `src/pattern.hpp`, so a consumer that copies this
+port's files takes that file too.
+
 ## Notes
 
 - Standard library only - no nlohmann/json, no Boost.

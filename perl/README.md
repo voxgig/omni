@@ -33,6 +33,9 @@ A failing check dies with a `Voxgig::Omni::OmniError` object, which
 | `t/Fib.pm` | the system under test |
 | `t/fib.t` | the shared conformance suite |
 
+`lib/Voxgig/Omni/Runner.pm` loads `lib/Voxgig/Omni/Pattern.pm`, so a consumer
+that copies this port's files takes that file too.
+
 ## Notes
 
 - Core modules only: `JSON::PP`, `Scalar::Util`, `Test::More`.

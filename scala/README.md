@@ -34,6 +34,9 @@ A subject is `List[Json] => Json`.
 | `test/Fib.scala` | the system under test |
 | `test/Main.scala` | the shared conformance suite |
 
+`src/Runner.scala` calls into `src/Subset.scala`, so a consumer that copies
+this port's files takes that file too.
+
 ## Notes
 
 - Standard library only. `Json` is an `enum` with its own parser; maps are

@@ -118,7 +118,7 @@ directory and use its `Makefile`.
 | PHP | `php/` | `php test/run.php` | assoc-array JSON model |
 | Perl | `perl/` | `prove -Ilib -It t/` | `JSON::PP` + `Test::More` (core) |
 | Lua | `lua/` | `lua5.4 test/run.lua` | in-tree JSON + regex; explicit NULL/ABSENT |
-| Go | `go/` | `go test ./...` | errors returned, not panicked |
+| Go | `go/` | `go test -count=1 ./...` | errors returned, not panicked |
 | Rust | `rust/` | `cargo test` | in-tree JSON + regex |
 | Java | `java/` | `make test` | plain `javac`; in-tree JSON |
 | C# | `csharp/` | `make test` | BCL only; runs the built binary, not `dotnet run` |

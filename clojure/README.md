@@ -34,6 +34,9 @@ A subject is `(fn [args] ...)` over a vector of JSON values.
 | `test/voxgig/omni/test/fib.clj` | the system under test |
 | `test/voxgig/omni/test/main.clj` | the shared conformance suite |
 
+`src/voxgig/omni/runner.clj` requires `src/voxgig/omni/subset.clj`, so a
+consumer that copies this port's files takes that file too.
+
 ## Notes
 
 - No `clojure.data.json`, no cheshire: `json.clj` parses into native maps

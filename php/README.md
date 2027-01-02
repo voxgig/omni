@@ -33,6 +33,9 @@ needs no composer install.
 | `test/Fib.php` | the system under test |
 | `test/run.php` | the shared conformance suite |
 
+`src/Runner.php` requires `src/Pattern.php`, so a consumer that copies this
+port's files takes that file too.
+
 ## Notes
 
 - Standard library only; PHP 8.1+ (`array_is_list`).

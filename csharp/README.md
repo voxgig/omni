@@ -35,6 +35,9 @@ A subject is `delegate object Subject(params object[] args)`.
 | `test/Ext.cs` | the extended corpus, with every group of its `pattern` section |
 | `test/Pattern.cs` | what the corpus cannot hold about a pattern |
 
+`src/Runner.cs` calls into `src/Pattern.cs`, so a consumer that copies this
+port's files takes that file too.
+
 ## Notes
 
 - BCL only: `System.Text.Json` for parsing,

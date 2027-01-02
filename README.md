@@ -60,7 +60,7 @@ can be replaced by one shared implementation (see
 | PHP | [`php/`](php/) | `php test/run.php` | |
 | Perl | [`perl/`](perl/) | `prove -Ilib -It t/` | core modules only |
 | Lua | [`lua/`](lua/) | `lua5.4 test/run.lua` | in-tree JSON parser + regex engine |
-| Go | [`go/`](go/) | `go test ./...` | errors returned, not thrown |
+| Go | [`go/`](go/) | `go test -count=1 ./...` | errors returned, not thrown |
 | Rust | [`rust/`](rust/) | `cargo test` | in-tree JSON parser + regex engine |
 | Java | [`java/`](java/) | `make test` | JDK only, in-tree JSON parser |
 | C# | [`csharp/`](csharp/) | `make test` | BCL only |
