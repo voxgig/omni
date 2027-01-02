@@ -25,6 +25,7 @@ primary: fib: {
     { in: 5, out: 5 }
     { id: 'ext/wait#held', doc: true, in: 6, out: 9, wait: { cause: 'omni-spec#held' } }
     { in: 'a __null__ b', err: '__NULL__', wait: { cause: 'omni-spec#mark' } }
+    { in: 5, out: '5', wait: { cause: 'omni-spec#textnum' } }
     { in: 7, out: 13 }
   ]
 }
@@ -281,6 +282,32 @@ primary: pattern: {
     { fn: 'matchval', args: ['__UNDEF__', '__UNDEF__'], out: true }
     { fn: 'matchval', args: ['a __NULL__ b', 'xa __null__ bx'], out: true }
     { fn: 'matchval', args: ['__EXISTS__', 'a __exists__ b'], out: true }
+  ]
+
+
+  textnum: set: [
+    { fn: 'matchval', args: ['/^1e3$/', '1e3'], out: true }
+    { fn: 'matchval', args: ['/\\B/', '-0'], out: true }
+    { fn: 'matchval', args: ['Infinity', 'to Infinity and beyond'], out: true }
+    { fn: 'matchval', args: ['404', 'error 404'], out: true }
+    { fn: 'matchval', args: ['5', '15'], out: true }
+    { fn: 'matchval', args: ['1e3', 1000], out: false }
+    { fn: 'matchval', args: ['/^ 5$/', ' 5'], out: true }
+    { fn: 'matchval', args: ['5', 5], out: true }
+    { fn: 'matchval', args: ['Infinity', 'Infinity'], out: true }
+    { fn: 'matchval', args: ['/^0x10$/', '0x10'], out: true }
+    { fn: 'matchval', args: ['/^5$/', '5'], out: true }
+    { fn: 'matchval', args: ['/^1\\.0$/', '1.0'], out: true }
+    { fn: 'matchval', args: ['/^007$/', '007'], out: true }
+    { fn: 'matchval', args: ['nan', 'banana'], out: true }
+    { fn: 'matchval', args: ['/^1000$/', '1e3'], out: false }
+    { fn: 'matchval', args: ['/^0$/', '-0'], out: false }
+    { fn: 'matchval', args: ['5', 15], out: true }
+    { fn: 'matchval', args: ['0', '10'], out: true }
+    { fn: 'matchval', args: ['1e3', '1e3 volts'], out: true }
+    { fn: 'matchval', args: [5, '5'], out: false }
+    { fn: 'matchval', args: [1000, '1e3'], out: false }
+    { fn: 'matchval', args: [0, '0'], out: false }
   ]
 
 

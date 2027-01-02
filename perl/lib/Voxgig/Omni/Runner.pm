@@ -13,7 +13,7 @@ use Scalar::Util qw(blessed reftype);
 
 use Voxgig::Omni::Util qw(
   ABSENT NULLMARK UNDEFMARK EXISTSMARK
-  clone deepequal getpath isabsent isbool islist ismap isnode isnum
+  clone deepequal getpath isabsent isbool islist ismap isnode isnum istext
   jsonstr pathify stringify walk
 );
 use Voxgig::Omni::Pattern qw(checkpattern search);
@@ -64,6 +64,19 @@ sub is_omni_error {
     return ( blessed($err) && $err->isa('Voxgig::Omni::OmniError') ) ? 1 : 0;
 }
 
+# JSON::PP hands back a whole number longer than an integer as a text. With an
+# exponent after it, it is a number. A string is passed over whole, its escapes
+# in batches, since an older Perl counts a group no further than 65534.
+my $LONGEST = length ~0;
+my $STRING  = qr/"[^"\\]*+(?:(?:\\.[^"\\]*+){1,30000}+)*+"/s;
+my $WHOLE   = qr/$STRING(*SKIP)(*FAIL)|(?<![-+.0-9eE])-?+[0-9]{$LONGEST,}+(?![.eE])/;
+
+sub _widewhole {
+    my ($text) = @_;
+    $text =~ s/($WHOLE)/$LONGEST < length $1 ? "$1e0" : $1/ge;
+    return $text;
+}
+
 # Load a spec: a path to a JSON file, or an already-parsed structure.
 sub loadspec {
     my ($specref) = @_;
@@ -74,7 +87,7 @@ sub loadspec {
         local $/ = undef;
         my $text = <$handle>;
         close($handle);
-        return JSON::PP->new->utf8->decode($text);
+        return JSON::PP->new->utf8->decode( _widewhole($text) );
     }
 
     return $specref;
@@ -92,8 +105,6 @@ sub resolveversion {
     return 0 if !ismap($alltests) || !exists $alltests->{OMNI};
     my $meta = $alltests->{OMNI};
 
-    # Perl scalars are untyped: a JSON number is told apart from anything
-    # else with isnum, and "integer" is int()-equality rather than typeof.
     if ( !ismap($meta)
         || !isnum( $meta->{version} )
         || 0 != ( $meta->{version} - int( $meta->{version} ) ) )
@@ -113,10 +124,9 @@ sub resolveversion {
           if !islist($requires);
 
         for my $cap (@$requires) {
-            my $isstring = !ref($cap) && !isbool($cap);
             die Voxgig::Omni::OmniError->new(
                 'omni: spec requires unsupported capability: ' . stringify($cap) )
-              if !$isstring || !grep { $_ eq $cap } @{ CAPABILITIES() };
+              if !istext($cap) || !grep { $_ eq $cap } @{ CAPABILITIES() };
         }
     }
 
@@ -163,8 +173,7 @@ sub checkentry {
 
     die fail( $flags, $index, $entry, 'entry fn is not a name' )
       if exists $entry->{fn}
-      && ( !defined $entry->{fn} || ref( $entry->{fn} ) || isbool( $entry->{fn} )
-        || '' eq $entry->{fn} );
+      && ( !istext( $entry->{fn} ) || '' eq $entry->{fn} );
 
     die fail( $flags, $index, $entry, 'entry wait has no cause' )
       if exists $entry->{wait} && !iswait( $entry->{wait} );
@@ -173,8 +182,7 @@ sub checkentry {
       if defined $entry->{err} && exists $entry->{out};
 
     die fail( $flags, $index, $entry, 'entry id is not a string' )
-      if exists $entry->{id}
-      && ( !defined $entry->{id} || ref( $entry->{id} ) || isbool( $entry->{id} ) );
+      if exists $entry->{id} && !istext( $entry->{id} );
 
     return;
 }
@@ -511,7 +519,7 @@ sub match {
 
         my $baseval = getpath( $cbase, $path );
 
-        my $isleafstr = !ref($val) && defined($val);
+        my $isleafstr = istext($val);
 
         # The sentinels are tested BEFORE the identity check below. Otherwise
         # a subject returning the literal string "__UNDEF__" satisfies an
@@ -601,8 +609,9 @@ sub matchleaf {
 
     return 1 if deepequal( $check, $base );
 
-    my $want = $check;
-    $want = undef if defined $want && !ref $want && ( UNDEFMARK eq $want || NULLMARK eq $want );
+    my $want     = $check;
+    my $textwant = istext($want) && !isnum($want);
+    $want = undef if $textwant && ( UNDEFMARK eq $want || NULLMARK eq $want );
 
     if ( !defined $want || isabsent($want) ) {
         return 1 if !defined $base || isabsent($base);
@@ -611,7 +620,7 @@ sub matchleaf {
 
     return 1 if ref($want) eq 'CODE';
 
-    if ( !ref($want) && !Voxgig::Omni::Util::isnum($want) ) {
+    if ($textwant) {
 
         # An empty want would substring-match anything: reject it.
         return 0 if '' eq $want;
@@ -630,11 +639,12 @@ sub matchleaf {
 # Convert NULLMARK sentinels back into real nulls.
 sub nullmodifier {
     my ( $val, $key, $parent ) = @_;
-    if ( !ref($val) && defined($val) && $val eq NULLMARK ) {
+    return if !istext($val);
+    if ( $val eq NULLMARK ) {
         if ( islist($parent) ) { $parent->[$key] = undef }
         else                   { $parent->{$key} = undef }
     }
-    elsif ( !ref($val) && defined($val) ) {
+    else {
         my $text = $val;
         $text =~ s/__NULL__/null/g;
         if ( islist($parent) ) { $parent->[$key] = $text }
@@ -647,7 +657,7 @@ sub iswait {
     my ($wait) = @_;
     return 0 if !ismap($wait);
     my $cause = $wait->{cause};
-    return ( defined $cause && !ref($cause) && !isbool($cause) && '' ne $cause ) ? 1 : 0;
+    return istext($cause) && '' ne $cause ? 1 : 0;
 }
 
 # The runner-side waits: entry id to its declaration. Each must name an
@@ -661,9 +671,7 @@ sub resolvewaits {
       if !ismap($waits);
 
     my @ids = map {
-        ( ismap($_) && defined $_->{id} && !ref( $_->{id} ) && !isbool( $_->{id} ) )
-          ? $_->{id}
-          : ()
+        ismap($_) && istext( $_->{id} ) ? $_->{id} : ()
     } @$origset;
 
     for my $id ( sort keys %$waits ) {

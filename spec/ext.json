@@ -101,6 +101,13 @@
             }
           },
           {
+            "in": 5,
+            "out": "5",
+            "wait": {
+              "cause": "omni-spec#textnum"
+            }
+          },
+          {
             "in": 7,
             "out": 13
           }
@@ -2431,6 +2438,186 @@
             "fn": "checkpattern",
             "in": "(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)(a)(?:a)",
             "out": ""
+          }
+        ]
+      },
+      "textnum": {
+        "set": [
+          {
+            "args": [
+              "/^1e3$/",
+              "1e3"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/\\B/",
+              "-0"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "Infinity",
+              "to Infinity and beyond"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "404",
+              "error 404"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "5",
+              "15"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "1e3",
+              1000
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "/^ 5$/",
+              " 5"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "5",
+              5
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "Infinity",
+              "Infinity"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^0x10$/",
+              "0x10"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^5$/",
+              "5"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^1\\.0$/",
+              "1.0"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^007$/",
+              "007"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "nan",
+              "banana"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "/^1000$/",
+              "1e3"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "/^0$/",
+              "-0"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "5",
+              15
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "0",
+              "10"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "1e3",
+              "1e3 volts"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              5,
+              "5"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              1000,
+              "1e3"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              0,
+              "0"
+            ],
+            "fn": "matchval",
+            "out": false
           }
         ]
       },
