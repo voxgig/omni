@@ -427,6 +427,48 @@ def testNearestDouble (spec : Except String Json) : Except String Unit := do
       asnum (some low) == some (Float.ofBits 0xFFF0000000000000) do
     throw "omni: a number past the top of the range is infinite, with its sign"
 
+/-- A subject that hands back the number its argument spells, as Lean's own
+`Json.parse` reads it. Nothing bounds an exponent there, as `loadspec` does for
+a spec's. -/
+def READ : Subject := fun args => do
+  pure (some (← Json.parse ((asstr (args.getD 0 none)).getD "")))
+
+/-- Each double is checked by its bits, so that the sign of a zero shows. -/
+def testSubjectNumber : Except String Unit := do
+  let zeros (count : Nat) : String := String.mk (List.replicate count '0')
+  let rows : List (String × UInt64 × String) := [
+    ("1e-5000000000", 0, "0"),
+    ("-1e-5000000000", 0x8000000000000000, "0"),
+    ("0e-5000000000", 0, "0"),
+    -- The last exponent whose power is raised for one digit, and the next.
+    ("-1e-366", 0x8000000000000000, "0"),
+    ("-1e-367", 0x8000000000000000, "0"),
+    ("5e-324", 1, "5e-324"),
+    ("2.4703282292062328e-324", 1, "5e-324"),
+    ("2.4703282292062327e-324", 0, "0"),
+    ("1" ++ zeros 400 ++ "e-400", 0x3FF0000000000000, "1"),
+    ("1" ++ zeros 1000 ++ "e-1323", 2, "1e-323"),
+    ("9" ++ zeros 999, 0x7FF0000000000000, "null"),
+    ("-9" ++ zeros 999, 0xFFF0000000000000, "null")]
+  for (numeral, bits, text) in rows do
+    let val ← Json.parse numeral
+    unless (asnum (some val)).map Float.toBits == some bits && text == jsonstr (some val) do
+      throw s!"omni: {numeral} was read as {jsonstr (some val)}"
+
+  let far := jstr "1e-5000000000"
+  let pack ← makeRunnerSpec (jmap [("fib", jmap [("g", jmap [("set", jlist [
+    jmap [("in", far), ("out", jnum 0)],
+    jmap [("in", far), ("out", jnum 7)],
+    jmap [("in", far), ("match", jmap [("out", jstr "zzz")])]])])])]) emptyProvider "fib"
+  let want := "omni: fib: 2 of 3 entries failed\n" ++
+    "omni: fib[1]: result mismatch\n  expected: 7\n  actual:   0\n" ++
+    "  entry:    {\"in\":\"1e-5000000000\",\"out\":7}\n" ++
+    "omni: fib[2]: match failed at out\n  expected: zzz\n  actual:   0\n" ++
+    "  entry:    {\"in\":\"1e-5000000000\",\"match\":{\"out\":\"zzz\"},\"out\":\"__NULL__\"}"
+  match pack.runsetflags (pack.set "g") { all := true } (some READ) with
+  | .ok () => throw "omni: expected a failure, got none"
+  | .error message => unless want == message do throw message
+
 def hassubstr (text sub : String) : Bool := 1 < (text.splitOn sub).length
 
 /-- `spec` is test/unicode.json as `loadspec` read it. -/
@@ -779,6 +821,8 @@ def main (argv : List String) : IO UInt32 := do
   let nearestspec ←
     try Except.ok <$> loadspec "test/nearest.json" catch err => pure (.error (toString err))
   run "parse: a decimal is read as the double nearest to it" (testNearestDouble nearestspec)
+
+  run "a subject may hand back a number with an exponent far out" testSubjectNumber
 
   let extpack ← makeRunner (← specfile "ext.json") (fibprovider 0.0) "fib"
 

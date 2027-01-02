@@ -4,12 +4,10 @@
 // check-spec-patterns.js — check the wants of each compiled spec against
 // the pattern subset that DOCS.md defines.
 //
-// A want is an entry's `err` text or a text leaf of its `match`. Three
+// A want is an entry's `err` text or a text leaf of its `match`. Two
 // things are reported, each with the file and the path of the want:
 //   - a /pattern/ outside the subset, in the words the runner fails with;
-//   - a want in slashes that holds a line end, which makes it a text;
-//   - a text want with a letter past ASCII that has a case, which the
-//     ports do not all fold alike.
+//   - a want in slashes that holds a line end, which makes it a text.
 //
 // The reader here is the tool's own, so a spec is checked without a port.
 //
@@ -399,32 +397,17 @@ function slashed(want) {
   return 3 <= want.length && want.startsWith('/') && want.endsWith('/')
 }
 
-function casedpastascii(text) {
-  for (const ch of text) {
-    if (0x7f < ch.codePointAt(0) && (ch.toLowerCase() !== ch || ch.toUpperCase() !== ch)) {
-      return ch
-    }
-  }
-  return null
-}
-
 // What is wrong with one want, or null.
 function judge(want) {
-  if (slashed(want)) {
-    if (LINEENDS.some((end) => want.includes(end))) {
-      return 'a want in slashes that holds a line end is read as a text: ' + JSON.stringify(want)
-    }
-    const source = want.slice(1, -1)
-    const what = outside(source)
-    return null === what ? null : 'pattern outside the subset: ' + what + ': /' + source + '/'
+  if (!slashed(want)) {
+    return null
   }
-  const cased = casedpastascii(want)
-  if (null !== cased) {
-    const code = cased.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
-    return 'a text want holds a letter past ASCII that has a case (U+' + code + '), ' +
-      'which the ports do not all fold alike: ' + JSON.stringify(want)
+  if (LINEENDS.some((end) => want.includes(end))) {
+    return 'a want in slashes that holds a line end is read as a text: ' + JSON.stringify(want)
   }
-  return null
+  const source = want.slice(1, -1)
+  const what = outside(source)
+  return null === what ? null : 'pattern outside the subset: ' + what + ': /' + source + '/'
 }
 
 const ismap = (val) => null != val && 'object' === typeof val && !Array.isArray(val)
@@ -612,7 +595,6 @@ const REDSPEC = {
     { in: 1, err: '/a+?/' },
     { in: 1, out: 1, match: { out: { deep: [0, '/[[:alpha:]]/'] } } },
     { in: 1, err: '/a\nb/' },
-    { in: 1, err: '\u00c9cole' },
     { in: 1, match: { err: '/\ud83d/' } },
   ] } } },
   legacy: { set: [{ in: 1, err: '/(?<n>a)/' }] },
@@ -622,19 +604,17 @@ const REDWANT = [
   ['primary.s.g.set[0].err', OUTSIDE + 'a lazy quantifier (the greedy one matches the same texts) at 2: /a+?/'],
   ['primary.s.g.set[1].match.out.deep[1]', OUTSIDE + 'a [ in a class (write \\[) at 1: /[[:alpha:]]/'],
   ['primary.s.g.set[2].err', 'a want in slashes that holds a line end is read as a text: "/a\\nb/"'],
-  ['primary.s.g.set[3].err', 'a text want holds a letter past ASCII that has a case (U+00C9), ' +
-    'which the ports do not all fold alike: "\u00c9cole"'],
-  ['primary.s.g.set[4].match.err', OUTSIDE + 'half of a character past the BMP at 0: /\ud83d/'],
+  ['primary.s.g.set[3].match.err', OUTSIDE + 'half of a character past the BMP at 0: /\ud83d/'],
   ['legacy.set[0].err', OUTSIDE + 'a group that opens with (? and is not (?: at 0: /(?<n>a)/'],
 ]
 
-// What is not a want is not read: a subject's input, and a text no fold changes.
+// What is not a want is not read, and a text is nothing to report.
 const GREENSPEC = {
   primary: { s: { g: { set: [
     { fn: 'checkpattern', in: 'a+?', out: OUTSIDE + 'a lazy quantifier at 2: /a+?/' },
     { fn: 'matchval', args: ['/a+?/', { set: [{ err: '/a+?/' }] }], out: false },
     { in: { err: '/a+?/', match: '/a+?/' }, out: '/a+?/', err: '/^a+\\/$/' },
-    { in: 1, err: 'index \u4e2d\u6587 \u0301' },
+    { in: 1, err: '\u00c9cole \u4e2d\u6587 \u0301' },
     { in: 1, err: '//', match: { out: '/' } },
     { in: 1, err: true },
   ] } } },

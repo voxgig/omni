@@ -5,7 +5,7 @@
 
 package voxgig.omni
 
-import java.util.regex.Pattern
+import java.util.regex.{Pattern, PatternSyntaxException}
 import scala.collection.mutable.ListBuffer
 
 private[omni] object Subset:
@@ -63,10 +63,21 @@ private[omni] object Subset:
       None
     catch case refusal: Refusal => Some(sentence(refusal, source))
 
-  /** Whether the source's pattern is found anywhere in the text, or the gate's sentence. */
+  /** Whether the source's pattern is found anywhere in the text, or one
+    * sentence where the gate or the engine refuses it.
+    */
   def find(source: String, text: String): Either[String, Boolean] =
-    try Right(Pattern.compile(emit(parse(source))).matcher(maptext(text)).find())
-    catch case refusal: Refusal => Left(sentence(refusal, source))
+    val read =
+      try Right(emit(parse(source)))
+      catch case refusal: Refusal => Left(sentence(refusal, source))
+
+    read.flatMap { written =>
+      val mapped = maptext(text)
+      try Right(Pattern.compile(written).matcher(mapped).find())
+      catch
+        case _: PatternSyntaxException | _: StackOverflowError =>
+          Left(s"pattern the engine refuses: /$source/")
+    }
 
   private def sentence(refusal: Refusal, source: String): String =
     s"pattern outside the subset: ${refusal.what} at ${refusal.at}: /$source/"

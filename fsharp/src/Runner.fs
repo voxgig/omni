@@ -351,8 +351,21 @@ module Runner =
         else
             None
 
-    // Whether the want is found in the value, or the gate's sentence for a
-    // pattern outside the subset.
+    // Whether the engine finds the pattern in the text, or one sentence where it
+    // gives up.
+    let private search (source: string) (pattern: string) (text: string) : Result<bool, string> =
+        try
+            Ok(Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant))
+        with
+        | :? RegexMatchTimeoutException
+        | :? ArgumentException -> Error $"pattern the engine refuses: /{source}/"
+
+    // A to Z in lower case, and every other letter as it stands.
+    let private fold (text: string) : string =
+        text |> String.map (fun unit -> if Char.IsAsciiLetterUpper unit then Char.ToLowerInvariant unit else unit)
+
+    // Whether the want is found in the value, or one sentence for a pattern that
+    // is refused.
     let private matchleaf (check: obj) (basis: obj) : Result<bool, string> =
         let isnone = not (given basis) || Object.Equals(NULLMARK, basis)
 
@@ -369,18 +382,18 @@ module Runner =
             match want with
             | Source source ->
                 Pattern.spell source
-                |> Result.map (fun pattern -> Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant))
-            | _ -> Ok(text.ToLowerInvariant().Contains(want.ToLowerInvariant()))
+                |> Result.bind (fun pattern -> search source pattern text)
+            | _ -> Ok((fold text).Contains(fold want))
         | _ -> Ok false
 
-    /// Match one leaf: /pattern/ or case-insensitive substring for strings. A
-    /// pattern outside the subset raises.
+    /// Match one leaf: for a string, a /pattern/, or a substring that ignores the
+    /// case of A to Z. A pattern that is refused raises.
     let matchval (check: obj) (basis: obj) : bool =
         match matchleaf check basis with
         | Ok verdict -> verdict
         | Error refusal -> raise (OmniError("omni: " + refusal))
 
-    // The runner's own use of a want: a pattern the gate refuses fails the entry.
+    // The runner's own use of a want: a pattern that is refused fails the entry.
     let private found (flags: Flags) (index: int) (entry: obj) (check: obj) (basis: obj) : bool =
         match matchleaf check basis with
         | Ok verdict -> verdict

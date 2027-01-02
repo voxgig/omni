@@ -92,9 +92,12 @@ object Ext:
     throw IllegalStateException(s"omni: expected an OmniError: $message")
 
   def found(want: String, value: String, expected: Boolean): Unit =
-    val got = Runner.matchval(Json.str(want), Json.str(value))
+    found(Json.str(want), Json.str(value), expected)
+
+  def found(want: Json, value: Json, expected: Boolean): Unit =
+    val got = Runner.matchval(want, value)
     if expected != got then
-      val pair = Util.jsonstr(Json.list(Json.str(want), Json.str(value)))
+      val pair = Util.jsonstr(Json.list(want, value))
       throw IllegalStateException(s"omni: matchval $pair gave $got")
 
   // No sentence stands for a source inside the subset.
@@ -339,6 +342,48 @@ object Ext:
         throw IllegalStateException(s"omni: without all, got [$first]")
     }
 
+    testcase("a pattern, or a text, that the engine gives up on fails its entry, and the run goes on") {
+      val text = "a" + "x" * 1000000 + "b"
+      val subject: Subject = args =>
+        val n = args.head.asnum.getOrElse(0.0)
+        if n < 0 then throw IllegalArgumentException(text)
+        if 0 == n then Json.str(text) else args.head
+
+      def message(run: => Unit): String =
+        try
+          run
+          ""
+        catch case err: OmniError => err.text
+
+      for source <- List("a?" * 100000, "(a|x)*b") do
+        val want = Json.str(s"/$source/")
+        val refused = s"pattern the engine refuses: /$source/"
+        checked(source, None)
+        raises("omni: " + refused) { Runner.matchval(want, Json.str(text)) }
+
+        val R = runner(v1(List("wait"),
+          Json.map("in" -> Json.num(-1), "err" -> want),
+          Json.map(
+            "in" -> Json.num(-1), "err" -> Json.Bool(true),
+            "match" -> Json.map("err" -> Json.map("message" -> want)),
+          ),
+          Json.map("in" -> Json.num(0), "match" -> Json.map("out" -> want)),
+          Json.map(
+            "in" -> Json.num(-1), "err" -> want,
+            "wait" -> Json.map("cause" -> Json.str("engine#1")),
+          ),
+          Json.map("in" -> Json.num(1), "out" -> Json.num(1)),
+        ))
+        val all = message(R.runsetflags(R.set("g"), Flags(all = true), Some(subject)))
+        val named = (0 to 2).forall(index => all.contains(s"fib[$index]: $refused\n"))
+        if !all.startsWith("omni: fib: 3 of 5 entries failed\n") || !named then
+          throw IllegalStateException(s"omni: with all, got [${all.take(200)}]")
+
+        val first = message(R.runset(R.set("g"), Some(subject)))
+        if !first.startsWith(s"omni: fib[0]: $refused\n") then
+          throw IllegalStateException(s"omni: without all, got [${first.take(200)}]")
+    }
+
     testcase("matchval raises on a pattern outside the subset") {
       raises(s"omni: $OUTSIDE$LAZY at 2: /a+?/") {
         Runner.matchval(Json.str("/a+?/"), Json.str("aa"))
@@ -356,6 +401,16 @@ object Ext:
       found("/a\u2028+?/", "x/A\u2028+?/x", true)
       found("/a\u2029+?/", "x/A\u2029+?/x", true)
       found("//", "a//b", true)
+    }
+
+    testcase("a want that is a mark stands for null, and is no text") {
+      for want <- List(Json.str("__NULL__"), Json.str("__UNDEF__"), Json.Null, Json.Absent) do
+        for base <- List(Json.Null, Json.Absent, Json.str("__NULL__")) do found(want, base, true)
+        for text <- List("", "null", "a __null__ b", "a __undef__ b") do
+          found(want, Json.str(text), false)
+        found(want, Json.num(0.0), false)
+        found(want, Json.Bool(false), false)
+      found(Json.Null, Json.str("__UNDEF__"), false)
     }
 
     testcase("checkpattern answers with nothing or one sentence") {

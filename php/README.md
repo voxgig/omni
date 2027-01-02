@@ -51,8 +51,9 @@ port's files takes that file too.
   and `$` are the two ends of the text, `\w` does not match `é`, and `.`
   takes half of a character past the BMP. A locale the program has adopted
   has no say in the answer.
-- A text is bytes, read as UTF-8. A run of bytes that is no UTF-8 is read
-  as one U+FFFD, as a browser reads it.
+- A text is bytes, read as UTF-8. A pattern reads a run of bytes that is no
+  UTF-8 as one U+FFFD, as a browser does, and a text want is searched for
+  by its bytes, as they are.
 - PCRE compiles a pattern up to a size of its own, and gives up on a match
   that backtracks past `pcre.backtrack_limit` or fills the stack of its
   JIT. Each of these is an error that says `pattern the engine refuses`,

@@ -60,6 +60,9 @@ port's files takes that file too, and compiles it between the other two.
   `Runner.checkpattern` returns it, and `None` for a source inside,
   `Runner.matchval` raises it in an `OmniError`, and the runner fails the
   entry with it. The subset is in `DOCS.md`, section 2.8.
+- Where the program gives `Regex` a time limit for the whole process,
+  `REGEX_DEFAULT_MATCH_TIMEOUT`, a match that outlasts it is refused in the
+  same way, with `pattern the engine refuses: /<source>/`.
 - A JSON map is a `Dictionary<string, obj>` and a JSON list a `List<obj>`.
   A subject may return any dictionary with string keys and any sequence, so
   an F# list, array, or `Map` result works as it is.

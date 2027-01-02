@@ -11,7 +11,7 @@ use File::Basename qw(dirname);
 use File::Spec;
 use File::Temp ();
 use JSON::PP ();
-use Test::More tests => 31;
+use Test::More tests => 33;
 
 use Voxgig::Omni::Runner qw(makeRunner CAPABILITIES);
 use Fib qw(fib fibinfo fibrange fibseq);
@@ -200,6 +200,26 @@ subtest 'wait and fn are unknown fields unless required' => sub {
         sub { $U->{runset}->( $U->{spec}{g}, $FIB ) }, qr/unknown fn: nope/ );
 }
 
+subtest 'a name, an id and a cause are texts, and a version is a number' => sub {
+    plan tests => 5;
+    for my $row (
+        [ { id => 5, 'in' => 6, out => 8 }, 'entry id is not a string' ],
+        [ { fn => 5, 'in' => 6, out => 8 }, 'entry fn is not a name' ],
+        [ { 'in' => 6, out => 9, wait => { cause => 5 } }, 'entry wait has no cause' ],
+      )
+    {
+        my ( $entry, $reason ) = @$row;
+        my $N = runner( v1( [ 'fn', 'wait' ], [$entry] ) );
+        refuses( $reason, sub { $N->{runset}->( $N->{spec}{g}, $FIB ) }, qr/\Q$reason\E/ );
+    }
+
+    my $T = runner( v1( ['wait'], [ { id => '5', 'in' => 6, out => 9, wait => { cause => '7' } } ] ) );
+    group( 'a text of digits is a text', sub { $T->{runset}->( $T->{spec}{g}, $FIB ) } );
+
+    my $spec = { OMNI => { version => '1' }, fib => { g => { set => [] } } };
+    refuses( 'a version that is a text', sub { runner($spec) }, qr/malformed OMNI version block/ );
+};
+
 subtest 'ctx with args needs ctxargs, and never takes in' => sub {
     plan tests => 2;
     my $N = runner( v1( [], [ { ctx => { shift => 0 }, args => [ 0, 1 ], out => [ 0, 1 ] } ] ) );
@@ -366,6 +386,19 @@ subtest 'equality and the form of a want come before the gate' => sub {
     );
     plan tests => scalar @rows;
     is( answer(@$_), 1, shown( $_->[0] ) . ' is found in ' . shown( $_->[1] ) ) for @rows;
+};
+
+subtest 'a want that is a mark stands for null, and is no text' => sub {
+    my $ABSENT = Voxgig::Omni::Util::ABSENT();
+    my $json   = \&Voxgig::Omni::Util::jsonstr;
+    plan tests => 37;
+    for my $want ( '__NULL__', '__UNDEF__', undef, $ABSENT ) {
+        is( answer( $want, $_ ), 1, $json->($want) . ' is found in ' . $json->($_) )
+          for undef, $ABSENT, '__NULL__';
+        is( answer( $want, $_ ), 0, $json->($want) . ' is not found in ' . $json->($_) )
+          for '', 'null', 'a __null__ b', 'a __undef__ b', 0, JSON::PP::false();
+    }
+    is( answer( undef, '__UNDEF__' ), 0, 'null is not found in the other mark' );
 };
 
 subtest 'checkpattern answers with nothing or one sentence' => sub {

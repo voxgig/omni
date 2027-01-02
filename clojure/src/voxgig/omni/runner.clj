@@ -138,8 +138,17 @@
         (when-not (some #{\newline \return \u2028 \u2029} source)
           source)))))
 
-;; Whether the want is found in the value: true, false, or the gate's
-;; sentence for a pattern outside the subset.
+;; A to Z in lower case, and every other letter as it stands.
+(defn- fold [^String text]
+  (let [out (StringBuilder. text)]
+    (dotimes [at (.length out)]
+      (let [unit (int (.charAt out at))]
+        (when (<= (int \A) unit (int \Z))
+          (.setCharAt out at (char (+ unit 32))))))
+    (.toString out)))
+
+;; Whether the want is found in the value: true, false, or one sentence for a
+;; pattern that is refused.
 (defn- matchleaf [check base]
   (if (u/deepequal check base)
     true
@@ -155,13 +164,12 @@
         (let [basestr (u/stringify base)]
           (if-let [source (sourceof want)]
             (subset/find source basestr)
-            (string/includes? (.toLowerCase ^String basestr java.util.Locale/ROOT)
-                              (.toLowerCase ^String want java.util.Locale/ROOT))))
+            (string/includes? (fold basestr) (fold want))))
 
         :else (u/deepequal want base)))))
 
-;; Match one leaf: a /pattern/ of the subset, or a case-insensitive
-;; substring. A pattern outside the subset is an omni-error.
+;; Match one leaf: for a string, a /pattern/ of the subset, or a substring that
+;; ignores the case of A to Z. A pattern that is refused is an omni-error.
 (defn matchval [check base]
   (let [verdict (matchleaf check base)]
     (if (string? verdict)
@@ -204,7 +212,7 @@
                   "\n  entry:    " (u/stringify (entrysummary entry)))]
      (omni-error msg entry))))
 
-;; The runner's own use of a want: a pattern the gate refuses fails the entry.
+;; The runner's own use of a want: a pattern that is refused fails the entry.
 (defn- found [label index entry check base]
   (let [verdict (matchleaf check base)]
     (if (string? verdict)

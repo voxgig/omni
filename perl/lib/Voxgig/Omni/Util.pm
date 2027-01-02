@@ -7,21 +7,22 @@ package Voxgig::Omni::Util;
 # operations, so it can never borrow them from the system under test.
 # Core modules only, by design.
 #
-# NOTE: Perl scalars are untyped, so a JSON string that looks like a number
-# ("5") cannot be told apart from the number 5. This is the one place where
-# the Perl port cannot distinguish two spec values that other ports can.
+# NOTE: a Perl scalar has no type, but its flags say how Perl made it. So the
+# number 5 and the text "5" are two values here, save where `_madeas` cannot
+# tell.
 
 use strict;
 use warnings;
 
-use JSON::PP ();
+use B            ();
+use JSON::PP     ();
 use Scalar::Util qw(blessed looks_like_number refaddr);
 
 use Exporter 'import';
 
 our @EXPORT_OK = qw(
   ABSENT NULLMARK UNDEFMARK EXISTSMARK
-  clone deepequal getpath isabsent isbool islist ismap isnode isnum
+  clone deepequal getpath isabsent isbool islist ismap isnode isnum istext
   jsonstr numstr pathify stringify units walk
 );
 
@@ -53,13 +54,31 @@ sub isnode { my ($val) = @_; return ismap($val) || islist($val) }
 # A JSON boolean?
 sub isbool { my ($val) = @_; return JSON::PP::is_bool($val) ? 1 : 0 }
 
-# A JSON number? Booleans and references are not numbers.
-sub isnum {
+use constant { NUMBER => 1, TEXT => 2 };
+
+# What Perl made a scalar as: a number, a text, or both where it cannot tell.
+# An older Perl may leave the same flags on a number that has been written and
+# on a text that has been counted with. A newer one leaves all of them on two
+# constants of its own: the 0 that counts an empty list, and a true, which an
+# older JSON::PP takes for no boolean.
+sub _madeas {
     my ($val) = @_;
-    return 0 if !defined $val;
-    return 0 if ref $val;
-    return looks_like_number($val) ? 1 : 0;
+    return 0 if !defined $val || ref $val || isbool($val);
+
+    my $flags = B::svref_2object( \$val )->FLAGS;
+    my ( $whole, $float ) = map { 0 != ( $flags & $_ ) } B::SVf_IOK(), B::SVf_NOK();
+    return TEXT   if !$whole && !$float;
+    return NUMBER if !( $flags & B::SVf_POK() );
+
+    my $unsure = $] < 5.036 || $whole && $float && ( '0' eq $val || '1' eq $val );
+    return $unsure && $val eq ( 0 + $val ) ? NUMBER | TEXT : TEXT;
 }
+
+# A JSON number? A text that reads as a number is not one.
+sub isnum { return 0 != ( _madeas( $_[0] ) & NUMBER ) ? 1 : 0 }
+
+# A JSON string?
+sub istext { return 0 != ( _madeas( $_[0] ) & TEXT ) ? 1 : 0 }
 
 # Deep copy a JSON value. Other values pass through by reference.
 sub clone {
@@ -167,18 +186,12 @@ sub deepequal {
 
         # NaN equals NaN: deepequal is structural, not IEEE (as canonical).
         # NaN is the only value that is not equal to itself.
-        #
-        # The string-form guard is load-bearing. Perl scalars are untyped and
-        # looks_like_number() accepts the STRINGS "NaN" and "nan", so a bare
-        # self-inequality test would make two differently spelled strings
-        # compare equal - canonical treats them as distinct strings. Two
-        # genuinely computed NaNs both stringify to "NaN", so requiring the
-        # string forms to match keeps real NaN equality and restores string
-        # distinctness.
-        return 1 if $a != $a && $b != $b && "$a" eq "$b";
+        return 1 if $a != $a && $b != $b;
 
         return ( $a == $b ) ? 1 : 0;
     }
+
+    return 0 if isnum($a) && !istext($a) || isnum($b) && !istext($b);
 
     return ( "$a" eq "$b" ) ? 1 : 0;
 }
@@ -339,8 +352,7 @@ sub jsonstr {
 # Strings verbatim, everything else as compact JSON.
 sub stringify {
     my ($val) = @_;
-    return jsonstr($val) if isabsent($val) || !defined $val || ref($val) || isnum($val);
-    return "$val";
+    return istext($val) && !isnum($val) ? "$val" : jsonstr($val);
 }
 
 # Render a path as a dotted string.

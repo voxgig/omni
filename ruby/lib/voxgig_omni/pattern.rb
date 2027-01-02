@@ -480,9 +480,12 @@ module VoxgigOmni
     end
 
     # The sentence holds the source as it was handed in, byte for byte.
+    def refused(reason, source)
+      (reason.b << ': /' << source.b << '/').force_encoding(Encoding::UTF_8)
+    end
+
     def sentence(refusal, source)
-      head = "pattern outside the subset: #{refusal.what} at #{refusal.at}: /"
-      (head.b << source.b << '/').force_encoding(Encoding::UTF_8)
+      refused("pattern outside the subset: #{refusal.what} at #{refusal.at}", source)
     end
 
     # Nothing when the source is in the subset, otherwise one sentence that
@@ -494,11 +497,16 @@ module VoxgigOmni
       sentence(e, source)
     end
 
-    # Whether the pattern is found anywhere in the text, or the gate's
-    # sentence for a source outside the subset.
+    # Whether the pattern is found anywhere in the text, or one sentence where
+    # the gate or the engine refuses it.
     def search(source, text)
-      root = parse(source)
-      Regexp.new(emit(root)).match?(maptext(text))
+      written = emit(parse(source))
+      mapped = maptext(text)
+      begin
+        Regexp.new(written).match?(mapped)
+      rescue RegexpError
+        refused('pattern the engine refuses', source)
+      end
     rescue Outside => e
       sentence(e, source)
     end

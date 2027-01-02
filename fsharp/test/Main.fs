@@ -48,9 +48,7 @@ let private strictly (entry: (string * obj) list) (pattern: string) () : unit =
     let pack = strict [ "g", entries [ entry ] ]
     refuses pattern (fun () -> pack.RunSet(pack.Set "g", FIB))
 
-[<EntryPoint>]
-let main args =
-    only <- Array.tryHead args
+let private suite () : int =
 
     let R = (Runner.makeRunner (specfile "fib.json") (fibprovider 0.0)).Run "fib"
     let RC = (Runner.makeRunner (specfile "fib.json") fibcodedprovider).Run "fib"
@@ -168,3 +166,13 @@ let main args =
 
     printfn "\n%d passed, %d failed" passcount failcount
     if 0 = failcount then 0 else 1
+
+[<EntryPoint>]
+let main args =
+    match Array.tryHead args with
+    | Some arg when Pattern.TIMELIMIT = arg ->
+        Pattern.timelimited ()
+        0
+    | arg ->
+        only <- arg
+        suite ()

@@ -12,6 +12,9 @@ NULLMARK = '__NULL__'  # Value is JSON null.
 UNDEFMARK = '__UNDEF__'  # Value is not present (thus, undefined).
 EXISTSMARK = '__EXISTS__'  # Value exists (not undefined).
 
+# From this magnitude up a whole number rounds to a double that is not finite.
+PASTRANGE = 2**1024 - 2**970
+
 
 class Absent:
     """Python has no `undefined`, so absence needs its own marker."""
@@ -147,7 +150,18 @@ def numstr(val: Any) -> str:
         if val.is_integer() and abs(val) < 2**53:
             return str(int(val))
         return _jsnum(val)
+    if isinstance(val, int) and PASTRANGE <= abs(val):
+        return 'null'
     return str(val)
+
+
+def textof(val: Any) -> str:
+    """The value's own text, or null for a whole number past the double range
+    and for a value that holds one Python refuses to write."""
+    try:
+        return numstr(val) if isinstance(val, int) else str(val)
+    except ValueError:
+        return 'null'
 
 
 def _jsnum(val: float) -> str:
@@ -195,7 +209,7 @@ def _quote(val: str) -> str:
 def _unitorder(key: Any) -> bytes:
     """Where a key stands among a map's: its UTF-16 units, so a key past the
     BMP comes before one from U+E000 up, as the canonical sorts them."""
-    return str(key).encode('utf-16-be', 'surrogatepass')
+    return textof(key).encode('utf-16-be', 'surrogatepass')
 
 
 def jsonstr(val: Any, seen: set | None = None) -> str:
@@ -233,7 +247,7 @@ def jsonstr(val: Any, seen: set | None = None) -> str:
             out = (
                 '{'
                 + ','.join(
-                    _quote(str(key)) + ':' + jsonstr(val[key], seen)
+                    _quote(textof(key)) + ':' + jsonstr(val[key], seen)
                     for key in sorted(val.keys(), key=_unitorder))
                 + '}'
             )
@@ -243,7 +257,7 @@ def jsonstr(val: Any, seen: set | None = None) -> str:
     if callable(val):
         return '[Function ' + getattr(val, '__name__', '') + ']'
 
-    return _quote(str(val))
+    return _quote(textof(val))
 
 
 def stringify(val: Any) -> str:

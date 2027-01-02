@@ -65,6 +65,10 @@ shape of a test run.
 - `jsonstr` writes the keys of a map in the order of their UTF-16 units,
   as the canonical does, which puts a key past the BMP before one from
   U+E000 up.
+- `std.json` keeps the text of a number that is not finite, or is whole and
+  past 64 bits, as `.number_string`. `isnum` takes one for a number, and
+  `asnum` gives the double that its text spells, so a subject may hand one
+  back. `loadspec` makes each a `.float`.
 - Absence is the Zig optional: `?Json` with `null` meaning absent, as
   distinct from `Json{ .null = {} }`, a JSON null.
 - Zig 0.16 needs cross-directory imports declared as named modules, so the

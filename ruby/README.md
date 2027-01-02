@@ -69,6 +69,9 @@ consumer that copies this port's files takes that file too.
   pattern, with every class as explicit ranges, and reads the text by
   UTF-16 code unit. So `^` and `$` are the two ends of the text, `\w` does
   not match `é`, and `.` takes half of a character past the BMP.
+- Where the program sets `Regexp.timeout`, a match that outlasts it is
+  refused in the same way, with `pattern the engine refuses: /<source>/`.
 - A text is its bytes, read as UTF-8 whatever encoding the String names.
-  A run of bytes that is no UTF-8 is read as one U+FFFD, as a browser
-  reads it, so a match on such a text answers and does not raise.
+  A pattern reads a run of bytes that is no UTF-8 as one U+FFFD, as a
+  browser does, and a text want is searched for by its bytes, as they are.
+  So a match on such a text answers and does not raise.

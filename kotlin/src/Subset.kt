@@ -6,6 +6,7 @@
 package voxgig.omni
 
 import java.util.regex.Pattern
+import java.util.regex.PatternSyntaxException
 
 internal object Subset {
     private const val MAXCOUNT = 1000
@@ -67,15 +68,28 @@ internal object Subset {
             sentence(refusal, source)
         }
 
-    /** Whether the source's pattern is found anywhere in the text, a Boolean, or the gate's sentence. */
+    /**
+     * Whether the source's pattern is found anywhere in the text, a Boolean,
+     * or one sentence where the gate or the engine refuses it.
+     */
     fun find(source: String, text: String): Any {
         val root = try {
             parse(source)
         } catch (refusal: Refusal) {
             return sentence(refusal, source)
         }
-        return Pattern.compile(emit(root)).matcher(maptext(text)).find()
+        val written = emit(root)
+        val mapped = maptext(text)
+        return try {
+            Pattern.compile(written).matcher(mapped).find()
+        } catch (err: PatternSyntaxException) {
+            enginerefuses(source)
+        } catch (err: StackOverflowError) {
+            enginerefuses(source)
+        }
     }
+
+    private fun enginerefuses(source: String): String = "pattern the engine refuses: /$source/"
 
     private fun sentence(refusal: Refusal, source: String): String =
         "pattern outside the subset: ${refusal.what} at ${refusal.at}: /$source/"

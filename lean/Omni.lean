@@ -68,10 +68,16 @@ def isstr (val : Val) : Bool :=
 
 /-- The double nearest a JSON number, a tie going to the even one, worked out
 in whole numbers. `JsonNumber.toFloat` cuts the quotient short and rounds what
-is left, which puts some decimals on the double beside the nearest. -/
+is left, which puts some decimals on the double beside the nearest.
+
+Ten to `e` is at least two to `3e`. Digits that fall 1100 bits short of that
+make a zero, and there the power is not raised: a far one takes minutes, or
+ends the process. -/
 private def tofloat (num : JsonNumber) : Float :=
   let mag := num.mantissa.natAbs
-  if mag == 0 then 0.0 else
+  if mag == 0 || mag.log2 + 1100 < 3 * num.exponent then
+    if num.mantissa < 0 then -0.0 else 0.0
+  else
     let den := 10 ^ num.exponent
     let scaled (exp : Int) : Nat × Nat := (mag <<< (-exp).toNat, den <<< exp.toNat)
     -- The quotient has 53 bits, or fewer where the double is below the normal range.
@@ -785,8 +791,9 @@ private def matchleaf (check base : Val) : Except String Bool :=
         | none => pure ((basestr.toLower.splitOn text.toLower).length > 1)
       | none => pure (deepequal want base)
 
-/-- Match one leaf: /pattern/ or case-insensitive substring for strings. A
-pattern outside the subset is found in nothing: `checkpattern` says why. -/
+/-- Match one leaf: for a string, a /pattern/, or a substring that ignores the
+case of A to Z. A pattern outside the subset is found in nothing:
+`checkpattern` says why. -/
 def matchval (check base : Val) : Bool :=
   match matchleaf check base with
   | .ok verdict => verdict

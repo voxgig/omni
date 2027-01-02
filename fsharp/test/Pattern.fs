@@ -1,9 +1,11 @@
 /// What the corpus cannot hold about a /pattern/ want: how matchval raises for a
 /// source outside the subset, half of a character past the BMP, the edges of a
-/// count, and a text that is not ASCII's.
+/// count, a time limit of the process, and a text that is not ASCII's.
 module Voxgig.Omni.Test.Pattern
 
 open System
+open System.Diagnostics
+open System.IO
 open Voxgig.Omni
 open Voxgig.Omni.Util
 open Voxgig.Omni.Test.Suite
@@ -50,6 +52,45 @@ let private classes () : unit =
         matched |> List.iter (fun text -> finds ("/" + pattern + "/") text true)
         unmatched |> List.iter (fun text -> finds ("/" + pattern + "/") text false)
 
+/// The argument that has this program run `timelimited`, and nothing else.
+let TIMELIMIT = "--timelimit"
+
+let timelimited () : unit =
+    AppDomain.CurrentDomain.SetData("REGEX_DEFAULT_MATCH_TIMEOUT", TimeSpan.FromMilliseconds 10.0)
+    let text = String('a', 40) + "b"
+    let want = "/^(a|aa)+$/"
+    let refused = "pattern the engine refuses: " + want
+
+    let subject: Subject =
+        fun args ->
+            match args[0] :?> float with
+            | n when n < 0.0 -> failwith text
+            | 0.0 -> text
+            | n -> n
+
+    refusesWith ("omni: " + refused) (fun () -> Runner.matchval want text |> ignore)
+
+    let set =
+        entries
+            [ [ "in", -1.0; "err", want ]
+              [ "in", -1.0; "err", true; "match", amap [ "err", amap [ "message", want ] ] ]
+              [ "in", 0.0; "match", amap [ "out", want ] ]
+              [ "in", -1.0; "err", want; "wait", amap [ "cause", "engine#1" ] ]
+              [ "in", 1.0; "out", 1.0 ] ]
+
+    let meta = amap [ "version", 1.0; "requires", alist [ "wait" ] ]
+    let pack = (Runner.makeRunner (amap [ "OMNI", meta; "fib", amap [ "g", set ] ]) Provider.Empty).Run "fib"
+    let entry (index: int) (shown: string) : string = $"omni: fib[{index}]: {refused}\n  entry:    {shown}"
+    let first = entry 0 $"""{{"err":"{want}","in":-1,"out":"__NULL__"}}"""
+    let second = entry 1 $"""{{"err":true,"in":-1,"match":{{"err":{{"message":"{want}"}}}},"out":"__NULL__"}}"""
+    let third = entry 2 $"""{{"in":0,"match":{{"out":"{want}"}},"out":"__NULL__"}}"""
+
+    refusesWith
+        (String.concat "\n" [ "omni: fib: 3 of 5 entries failed"; first; second; third ])
+        (fun () -> pack.RunSetFlags(pack.Set "g", { Flags.Default with All = true }, subject))
+
+    refusesWith first (fun () -> pack.RunSet(pack.Set "g", subject))
+
 let run () : unit =
     let outside what at source = Some $"{OUTSIDE}{what} at {at}: /{source}/"
 
@@ -72,6 +113,29 @@ let run () : unit =
 
         for line in [ "\n"; "\r"; "\u2028"; "\u2029" ] do
             finds ("/a" + line + "+?/") ("x/A" + line + "+?/x") true)
+
+    // Regex reads the limit once, before the first pattern of a process.
+    testcase "pattern: a text that Regex gives up on fails its entry, and the run goes on" (fun () ->
+        let host = Environment.ProcessPath
+        let own = if "dotnet" = Path.GetFileNameWithoutExtension host then [ Reflection.Assembly.GetEntryAssembly().Location ] else []
+        use run = Process.Start(ProcessStartInfo(host, own @ [ TIMELIMIT ], RedirectStandardError = true))
+        let said = run.StandardError.ReadToEnd()
+        run.WaitForExit()
+        check (0 = run.ExitCode) ("under a time limit: " + said))
+
+    testcase "pattern: a want that is a mark stands for null, and is no text" (fun () ->
+        let wants: obj list = [ "__NULL__"; "__UNDEF__"; null; Absent.Mark ]
+        let nulls: obj list = [ null; Absent.Mark; "__NULL__" ]
+        let others: obj list = [ ""; "null"; "a __null__ b"; "a __undef__ b"; 0.0; false ]
+
+        for want in wants do
+            for value in nulls do
+                check (Runner.matchval want value) $"{stringify want} is not found in {stringify value}"
+
+            for value in others do
+                check (not (Runner.matchval want value)) $"{stringify want} is found in {stringify value}"
+
+        check (not (Runner.matchval null "__UNDEF__")) "null is found in the text __UNDEF__")
 
     testcase "pattern: checkpattern answers with nothing or one sentence" (fun () ->
         gate "a+" None

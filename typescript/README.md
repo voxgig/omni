@@ -88,3 +88,6 @@ port's files takes that file too.
   the runner fails the entry with it. The subset is in `DOCS.md`, section
   2.8, and [`src/Pattern.ts`](src/Pattern.ts) is what every other port's
   gate is a translation of.
+- `RegExp` keeps limits of its own, on the size of a pattern and on how far
+  a match may backtrack. Past one, `matchval` and the runner answer in the
+  same way, with `pattern the engine refuses: /<source>/`.

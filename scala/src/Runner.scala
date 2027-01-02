@@ -165,8 +165,9 @@ object Runner:
   def errmessage(err: Throwable): String =
     Option(err.getMessage).getOrElse(err.getClass.getSimpleName)
 
-  /** Match one leaf: a /pattern/ of the subset, or a case-insensitive
-    * substring. A pattern outside the subset is an OmniError.
+  /** Match one leaf: for a string, a /pattern/ of the subset, or a substring
+    * that ignores the case of A to Z. A pattern that is refused is an
+    * OmniError.
     */
   def matchval(check: Json, base: Json): Boolean =
     matchleaf(check, base) match
@@ -188,10 +189,18 @@ object Runner:
   private def islineend(unit: Char): Boolean =
     0x0a == unit || 0x0d == unit || 0x2028 == unit || 0x2029 == unit
 
-  // Whether the want is found in the value, on the right, or the gate's
-  // sentence for a pattern outside the subset, on the left.
+  // A to Z in lower case, and every other letter as it stands.
+  private def fold(text: String): String =
+    text.map(unit => if 'A' <= unit && unit <= 'Z' then (unit + ('a' - 'A')).toChar else unit)
+
+  // Whether the want is found in the value, on the right, or one sentence for
+  // a pattern that is refused, on the left.
   private[omni] def matchleaf(check: Json, base: Json): Either[String, Boolean] =
     if deepequal(check, base) then return Right(true)
+
+    // Either mark stands for null here.
+    if check.isnone || check.asstr.exists(text => UNDEFMARK == text || NULLMARK == text) then
+      return Right(base.isnone || base.asstr.contains(NULLMARK))
 
     check.asstr match
       case Some(want) =>
@@ -202,9 +211,7 @@ object Runner:
 
         sourceof(want) match
           case Some(source) => Subset.find(source, basestr)
-          case None =>
-            val root = java.util.Locale.ROOT
-            Right(basestr.toLowerCase(root).contains(want.toLowerCase(root)))
+          case None         => Right(fold(basestr).contains(fold(want)))
 
       case None => Right(deepequal(check, base))
 
@@ -675,7 +682,7 @@ class RunPack(
             Some(stringify(leaf)), Some(stringify(baseval)),
           )
 
-  // The runner's own use of a want: a pattern the gate refuses fails the entry.
+  // The runner's own use of a want: a pattern that is refused fails the entry.
   private def found(label: String, index: Int, entry: Json, check: Json, base: Json): Boolean =
     Runner.matchleaf(check, base) match
       case Left(sentence) => throw fail(label, index, entry, sentence)

@@ -460,9 +460,9 @@ defmodule OmniExtTest do
     end
   end
 
-  # The bytes of a text, a want, and whether the want is found. A run of bytes
-  # that is no UTF-8 is read as one U+FFFD, and the byte that ended the run is
-  # read again.
+  # The bytes of a text, a want, and whether the want is found. A pattern reads
+  # a run of bytes that is no UTF-8 as one U+FFFD, and the byte that ended the
+  # run again. A want that is a text is searched for by its bytes.
   @illformed [
     {<<0x41>>, ~S(/^\u0041$/), true},
     {<<0x7F>>, ~S(/^\u007f$/), true},
@@ -519,7 +519,11 @@ defmodule OmniExtTest do
     {<<0x41, 0xFF, 0x42>>, "/^AB$/", false},
     {<<0x41, 0xFF, 0x42>>, "b", true},
     {<<0xC3>>, "a", false},
-    {<<0xF0, 0x9F, 0x98>>, "x", false}
+    {<<0xF0, 0x9F, 0x98>>, "x", false},
+    {<<0xC3, 0x41>>, "a", true},
+    {<<0x41, 0xFF, 0x42>>, <<0xFF, ?b>>, true},
+    {<<0xE2, 0x82>>, "\uFFFD", false},
+    {<<0xFF>>, <<0xFE>>, false}
   ]
 
   def illformed_text do

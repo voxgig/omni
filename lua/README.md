@@ -54,8 +54,8 @@ subject error.
   source outside the subset is refused with one sentence: `matchval`
   raises it in an OmniError, `regex.find` answers no, and the runner
   fails the entry with it. The subset is in `DOCS.md`, section 2.8.
-- A text `err` expectation folds the letters A to Z only, whatever the
-  locale. Canonical `toLowerCase` folds every letter Unicode has.
+- A text want ignores the case of the letters A to Z only, whatever the
+  locale, as in the canonical: `string.lower` would follow the locale.
 - A number is written with `.`, in the fewest digits that read back,
   whatever the process's locale. A pattern's classes and ranges go by
   the number of a UTF-16 unit, and so does the order `jsonstr` writes a

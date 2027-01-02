@@ -64,8 +64,8 @@ consumer that copies this port's files takes that file too.
   its first unit and its last, and `.` takes one half of a character past
   the BMP.
 - `jsonstr` writes a map's keys in the order of their UTF-16 units. Keys
-  and texts are compared by scalar, so a map holds two spellings of one
-  letter as two keys: a `String`'s own `==` takes `é` and `e` with a
-  combining accent for one text.
+  and texts are compared by scalar, and a text want is searched for by its
+  bytes, so two spellings of one letter are two keys and two texts: a
+  `String`'s own `==` takes `é` and `e` with a combining accent for one.
 - `Json.absent` is a case of the value model, so "absent" and "null" are
   distinct by construction.

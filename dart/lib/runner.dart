@@ -293,7 +293,8 @@ dynamic nullmodifier(dynamic val, List<String> path) {
   return val;
 }
 
-/// Match one leaf: /regex/ or case-insensitive substring for strings.
+/// Match one leaf: for a string, a /pattern/, or a substring that ignores the
+/// case of A to Z.
 bool matchval(dynamic check, dynamic base) {
   final verdict = _matchleaf(check, base);
   if (verdict is String) {
@@ -317,8 +318,24 @@ String? _sourceof(String want) {
   return want.substring(1, want.length - 1);
 }
 
-// Whether the want is found in the value, or the gate's sentence for a
-// pattern outside the subset.
+// Whether the engine finds the pattern in the text, or one sentence where it
+// gives up on either.
+Object _search(String source, String text) {
+  try {
+    return RegExp(source).hasMatch(text);
+  } on FormatException {
+    return 'pattern the engine refuses: /$source/';
+  } on StackOverflowError {
+    return 'pattern the engine refuses: /$source/';
+  }
+}
+
+// A to Z in lower case, and every other letter as it stands.
+String _fold(String text) => String.fromCharCodes(
+    text.codeUnits.map((unit) => 0x41 <= unit && unit <= 0x5a ? unit + 0x20 : unit));
+
+// Whether the want is found in the value, or one sentence for a pattern that
+// is refused.
 Object _matchleaf(dynamic check, dynamic base) {
   if (deepequal(check, base)) {
     return true;
@@ -343,10 +360,10 @@ Object _matchleaf(dynamic check, dynamic base) {
 
     final source = _sourceof(want);
     if (null != source) {
-      return checkpattern(source) ?? RegExp(source).hasMatch(basestr);
+      return checkpattern(source) ?? _search(source, basestr);
     }
 
-    return basestr.toLowerCase().contains(want.toLowerCase());
+    return _fold(basestr).contains(_fold(want));
   }
 
   return deepequal(want, base);
@@ -812,7 +829,7 @@ class RunPack {
         stringify(check), stringify(baseval));
   }
 
-  // The runner's own use of a want: a pattern the gate refuses fails the entry.
+  // The runner's own use of a want: a pattern that is refused fails the entry.
   bool _found(String label, int index, Map entry, dynamic check, dynamic base) {
     final verdict = _matchleaf(check, base);
     if (verdict is String) {

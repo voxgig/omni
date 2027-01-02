@@ -45,8 +45,9 @@ A subject is `fn args -> ... end` over a list of JSON values.
   every class as explicit ranges, and reads the text by UTF-16 code unit. So
   `^` and `$` are the two ends of the text, `\w` does not match `é`, and `.`
   takes half of a character past the BMP.
-- A text is a binary, read as UTF-8. A run of bytes that is no UTF-8 is read
-  as one U+FFFD, as a browser reads it.
+- A text is a binary, read as UTF-8. A pattern reads a run of bytes that is
+  no UTF-8 as one U+FFFD, as a browser does, and a text want is searched
+  for by its bytes, as they are.
 - `:re` compiles a pattern up to a size of its own, and gives up on a match
   that backtracks too often. Either one is an error, whose message says
   `pattern the engine refuses`, and never a no.

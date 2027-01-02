@@ -13,6 +13,7 @@ from .util import (
     ABSENT,
     EXISTSMARK,
     NULLMARK,
+    PASTRANGE,
     UNDEFMARK,
     clone,
     deepequal,
@@ -23,6 +24,7 @@ from .util import (
     isnum,
     pathify,
     stringify,
+    textof,
     walk,
 )
 
@@ -57,10 +59,6 @@ class OmniError(AssertionError):
     def __init__(self, message: str, entry: Any = None):
         super().__init__(message)
         self.entry = entry
-
-
-# From this magnitude up a whole number rounds to a double that is not finite.
-PASTRANGE = 2**1024 - 2**970
 
 
 def _whole(text: str) -> Any:
@@ -314,7 +312,7 @@ def errify(err: Any) -> dict:
     if isinstance(err, BaseException):
         out = {key: val for key, val in vars(err).items() if not key.startswith('_')}
         out['name'] = type(err).__name__
-        out['message'] = str(err)
+        out['message'] = textof(err)
         return out
     # An error-SHAPED plain map ({name, message, ...}) carries its fields
     # into the base the same way an exception's attributes do - collapsing
@@ -323,7 +321,7 @@ def errify(err: Any) -> dict:
         out = {'name': 'Error'}
         out.update(err)
         return out
-    return {'name': 'Error', 'message': str(err)}
+    return {'name': 'Error', 'message': textof(err)}
 
 
 def errbase(err: Any, provider: Any) -> dict:
@@ -335,7 +333,7 @@ def errbase(err: Any, provider: Any) -> dict:
 def errmessage(err: Any) -> str:
     if isinstance(err, dict) and isinstance(err.get('message'), str):
         return err['message']
-    return str(err)
+    return textof(err)
 
 
 def entryref(flags: dict, index: int, entry: Any) -> str:
@@ -507,7 +505,8 @@ def match(flags: dict, index: int, entry: dict, check: Any, base: Any) -> None:
 
 
 def matchval(check: Any, base: Any) -> bool:
-    """Match one leaf: /regex/ or case-insensitive substring for strings."""
+    """Match one leaf: for a string, a /pattern/, or a substring that ignores
+    the case of A to Z."""
     verdict = matchleaf(check, base)
     if isinstance(verdict, str):
         raise OmniError('omni: ' + verdict)
@@ -532,6 +531,14 @@ def sourceof(want: str) -> Optional[str]:
         if lineend in source:
             return None
     return source
+
+
+LOWERAZ = {unit: unit + 32 for unit in range(ord('A'), ord('Z') + 1)}
+
+
+def fold(text: str) -> str:
+    """A to Z in lower case, and every other letter as it stands."""
+    return text.translate(LOWERAZ)
 
 
 def matchleaf(check: Any, base: Any) -> Union[bool, str]:
@@ -562,7 +569,7 @@ def matchleaf(check: Any, base: Any) -> Union[bool, str]:
         if source is not None:
             return search(source, basestr)
 
-        return want.lower() in basestr.lower()
+        return fold(want) in fold(basestr)
 
     if callable(want):
         return True

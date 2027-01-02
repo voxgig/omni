@@ -70,7 +70,7 @@ where
 
 import Control.Exception (Exception, SomeException, displayException, evaluate, fromException, throwIO, try)
 import Control.Monad.ST (ST, runST)
-import Data.Char (isDigit, isSpace, toLower)
+import Data.Char (isDigit, isSpace)
 import Data.List (foldl', isInfixOf, isPrefixOf, sortBy)
 import Data.Maybe (fromMaybe, isJust)
 import GHC.Arr (Array, STArray, bounds, listArray, newSTArray, readSTArray, writeSTArray, (!))
@@ -1219,6 +1219,10 @@ sourceof ('/' : rest@(_ : _ : _))
     source = init rest
 sourceof _ = Nothing
 
+-- A to Z in lower case, and every other letter as it stands.
+fold :: String -> String
+fold = map (\ch -> if 'A' <= ch && ch <= 'Z' then toEnum (fromEnum ch + 32) else ch)
+
 -- Whether the want is found in the value, or the gate's sentence for a
 -- pattern outside the subset.
 matchleaf :: Json -> Json -> Either String Bool
@@ -1231,7 +1235,7 @@ matchleaf check base
       Just "" -> Right (asstr base == Just "")
       Just text -> case sourceof text of
         Just source -> fmap (\root -> runsteps (compile root) (units basestr)) (readpattern source)
-        Nothing -> Right (map toLower text `isInfixOf` map toLower basestr)
+        Nothing -> Right (fold text `isInfixOf` fold basestr)
       Nothing -> Right (deepequal want base)
   where
     basestr = stringify base
@@ -1239,8 +1243,9 @@ matchleaf check base
       Just text | text == undefmark || text == nullmark -> Null
       _ -> check
 
--- | Match one leaf: \/pattern\/ or case-insensitive substring for strings.
--- A pattern outside the subset is found in nothing: 'checkpattern' says why.
+-- | Match one leaf: for a string, a \/pattern\/, or a substring that ignores
+-- the case of A to Z. A pattern outside the subset is found in nothing:
+-- 'checkpattern' says why.
 matchval :: Json -> Json -> Bool
 matchval check base = either (const False) id (matchleaf check base)
 
