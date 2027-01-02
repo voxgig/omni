@@ -6,7 +6,6 @@
 package voxgig.omni
 
 import java.nio.file.{Files, Paths}
-import java.util.regex.Pattern
 import scala.collection.immutable.ListMap
 import scala.collection.mutable.ListBuffer
 import scala.util.control.NonFatal
@@ -166,23 +165,48 @@ object Runner:
   def errmessage(err: Throwable): String =
     Option(err.getMessage).getOrElse(err.getClass.getSimpleName)
 
-  /** Match one leaf: /regex/ or case-insensitive substring for strings. */
+  /** Match one leaf: a /pattern/ of the subset, or a case-insensitive
+    * substring. A pattern outside the subset is an OmniError.
+    */
   def matchval(check: Json, base: Json): Boolean =
-    if deepequal(check, base) then return true
+    matchleaf(check, base) match
+      case Left(sentence) => throw OmniError(s"omni: $sentence")
+      case Right(verdict) => verdict
+
+  /** Nothing when the source of a pattern is in the subset, otherwise one sentence. */
+  def checkpattern(source: String): Option[String] = Subset.checkpattern(source)
+
+  // The source of a want that is a pattern: it stands in slashes, with at
+  // least one unit between them and no line end among them.
+  private def sourceof(want: String): Option[String] =
+    val last = want.length - 1
+    if last < 2 || '/' != want.charAt(0) || '/' != want.charAt(last) then None
+    else
+      val source = want.substring(1, last)
+      if source.exists(islineend) then None else Some(source)
+
+  private def islineend(unit: Char): Boolean =
+    0x0a == unit || 0x0d == unit || 0x2028 == unit || 0x2029 == unit
+
+  // Whether the want is found in the value, on the right, or the gate's
+  // sentence for a pattern outside the subset, on the left.
+  private[omni] def matchleaf(check: Json, base: Json): Either[String, Boolean] =
+    if deepequal(check, base) then return Right(true)
 
     check.asstr match
-      case Some(text) =>
+      case Some(want) =>
         // An empty want would substring-match anything.
-        if text.isEmpty then return false
+        if want.isEmpty then return Right(false)
 
         val basestr = stringify(base)
 
-        if 2 < text.length && text.startsWith("/") && text.endsWith("/") then
-          try Pattern.compile(text.substring(1, text.length - 1)).matcher(basestr).find()
-          catch case NonFatal(_) => false
-        else basestr.toLowerCase(java.util.Locale.ROOT).contains(text.toLowerCase(java.util.Locale.ROOT))
+        sourceof(want) match
+          case Some(source) => Subset.find(source, basestr)
+          case None =>
+            val root = java.util.Locale.ROOT
+            Right(basestr.toLowerCase(root).contains(want.toLowerCase(root)))
 
-      case None => deepequal(check, base)
+      case None => Right(deepequal(check, base))
 
   /** Convert NULLMARK sentinels back into real nulls. */
   def nullmodifier(value: Json): Json = value.asstr match
@@ -555,7 +579,7 @@ class RunPack(
         case Json.Bool(true) => true
         case _               => false
 
-      if istrue || Runner.matchval(entryerr, Json.str(Runner.errmessage(err))) then
+      if istrue || found(label, index, entry, entryerr, Json.str(Runner.errmessage(err))) then
         val check = entry.get("match")
         if !check.isnone then
           val base = Json.map(
@@ -645,11 +669,17 @@ class RunPack(
             Some(stringify(leaf)), Some("absent"),
           )
 
-        else if !Runner.matchval(leaf, baseval) then
+        else if !found(label, index, entry, leaf, baseval) then
           throw fail(
             label, index, entry, s"match failed at $where",
             Some(stringify(leaf)), Some(stringify(baseval)),
           )
+
+  // The runner's own use of a want: a pattern the gate refuses fails the entry.
+  private def found(label: String, index: Int, entry: Json, check: Json, base: Json): Boolean =
+    Runner.matchleaf(check, base) match
+      case Left(sentence) => throw fail(label, index, entry, sentence)
+      case Right(verdict) => verdict
 
   // The label of one entry, for failure messages.
   private def entryref(label: String, index: Int, entry: Json): String =

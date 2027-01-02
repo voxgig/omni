@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="Fib.fs" />
     <Compile Include="Suite.fs" />
+    <Compile Include="Pattern.fs" />
     <Compile Include="Ext.fs" />
     <Compile Include="Live.fs" />
     <Compile Include="Main.fs" />

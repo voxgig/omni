@@ -12,7 +12,7 @@
  * Memory: every value is allocated from an omni_pool and freed in one go
  * by omni_pool_free. Nothing else needs to be freed by the caller.
  *
- * Standard C99 plus POSIX <regex.h>. No third-party dependencies.
+ * Standard C99. No third-party dependencies.
  */
 
 #ifndef VOXGIG_OMNI_H
@@ -136,8 +136,12 @@ omni_json *omni_walk(omni_pool *pool, const omni_json *val, omni_apply apply, vo
 omni_json *omni_nullmodifier(void *data, omni_pool *pool, const omni_json *val, char **path,
                              size_t pathlen);
 
-/* Is `pattern` found anywhere in `text`? PCRE-style \d \w \s are
- * translated to POSIX classes before compiling. */
+/* NULL when `source` is in the pattern subset, otherwise one sentence,
+ * pool-owned, that says why not. */
+const char *omni_checkpattern(omni_pool *pool, const char *source);
+
+/* Is `pattern` found anywhere in `text`? Both are read by UTF-16 unit. A
+ * pattern outside the subset is not found. */
 int omni_regex_find(const char *pattern, const char *text);
 
 /* ---- runner ---- */
@@ -231,7 +235,8 @@ int omni_runset(omni_runpack *pack, omni_json *testspec, omni_subject *subject, 
 int omni_runsetflags(omni_runpack *pack, omni_json *testspec, omni_flags flags,
                      omni_subject *subject, char **errout);
 
-/* Match one leaf value: /regex/ or case-insensitive substring. */
+/* Match one leaf value: /regex/ or case-insensitive substring. A pattern
+ * outside the subset is not found: omni_checkpattern says why. */
 int omni_matchval(omni_pool *pool, const omni_json *check, const omni_json *base);
 
 #endif /* VOXGIG_OMNI_H */

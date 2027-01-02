@@ -120,38 +120,6 @@ let private nearest () : unit =
         let got = parse text :?> double
         check (BitConverter.DoubleToInt64Bits want = BitConverter.DoubleToInt64Bits got) $"{text} was read as {got}"
 
-/// A pattern, the texts it matches, and the texts it does not.
-let private patterns () : unit =
-    for pattern, matched, unmatched in
-        [ @"\w", [ "e" ], [ "é" ]
-          @"^\W$", [ "é" ], [ "e" ]
-          @"\d", [ "3" ], [ "٣" ]
-          @"^\D$", [ "٣" ], [ "3" ]
-          @"^\s$", [ " "; "\u00a0"; "\ufeff" ], [ "\u0085"; "s" ]
-          @"^\S$", [ "\u0085"; "s" ], [ "\ufeff" ]
-          @"[\w]", [ "e" ], [ "é" ]
-          @"^[^\w]$", [ "é" ], [ "e" ]
-          @"^[\D\s]$", [ "٣"; " " ], [ "3" ]
-          @"[^\D]", [ "3" ], [ "٣" ]
-          @"^[a-\d]$", [ "a"; "-"; "3" ], [ "b" ]
-          @"^[\w-.]+$", [ "a-b.c" ], [ "a+b" ]
-          @"^[\s-a]$", [ " "; "-"; "a" ], [ "b" ]
-          @"^[a-z-[b]$", [ "b"; "["; "-" ], [ "B" ]
-          @"t\b", [ "été" ], [ "ta" ]
-          @"\Bt", [ "at" ], [ "été" ]
-          @"^.$", [ "é"; "\u0085" ], [ "\n"; "\r"; "\u2028" ]
-          @"^[.$]$", [ "."; "$" ], [ "a" ]
-          @"^[\].]$", [ "]"; "." ], [ "a" ]
-          "^[\\\n\\w]$", [ "\n"; "e" ], [ "é" ]
-          @"e\.$", [ "e." ], [ "e.\n"; "ee" ]
-          "a|[]", [ "a" ], [ "b"; "]" ]
-          "^[^]$", [ "]"; "\n" ], [ "" ]
-          @"^[\b\]]$", [ "\b"; "]" ], [ "b" ]
-          @"^a\\\$b$", [ @"a\$b" ], [ @"a\$b" + "\n" ] ] do
-        let verdict (text: string) = Runner.matchval ("/" + pattern + "/") text
-        check (List.forall verdict matched) (pattern + " matches " + jsonstr (alist (List.map box matched)))
-        check (not (List.exists verdict unmatched)) (pattern + " matches none of " + jsonstr (alist (List.map box unmatched)))
-
 let run () : unit =
     let entry = amap []
 
@@ -196,6 +164,14 @@ let run () : unit =
     testcase "numstr: a number's text is JavaScript's" numstrtext
     testcase "numstr: a number's text is the same in every locale" (fun () -> elsewhere numstrtext)
 
+    testcase "jsonstr: the keys of a map stand in the order of their code units" (fun () ->
+        let keys = [ "b"; "a"; "\uffee"; "\U0001f600"; "10"; "9"; "\u00e9"; "e\u0301"; "Z" ]
+
+        same
+            ("{\"10\":1,\"9\":1,\"Z\":1,\"a\":1,\"b\":1,\"e\u0301\":1,\"\u00e9\":1,"
+             + "\"\U0001f600\":1,\"\uffee\":1}")
+            (jsonstr (amap [ for key in keys -> key, box 1.0 ])))
+
     testcase "jsonstr: a string's text is JavaScript's" (fun () ->
         same @"""\b\f\n\r\t\\\""\u0001\u001f""" (jsonstr "\b\f\n\r\t\\\"\u0001\u001f")
         same "\"\u00e9\U0001f600\"" (jsonstr "\u00e9\U0001f600")
@@ -208,7 +184,6 @@ let run () : unit =
         same deep (jsonstr (parse deep)))
 
     testcase "parse: a number of many digits is the nearest double" nearest
-    testcase "match: a pattern reads a text as the canonical's RegExp does" patterns
 
     testcase "parse: keeps a lone surrogate, and reads a pair as one character" (fun () ->
         let text = """{"\ud800":"\udc00\b\f\n\r\t\\\"\/\u0041"}"""

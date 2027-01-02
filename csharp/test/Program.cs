@@ -79,6 +79,8 @@ internal static partial class Program
             ["fibseq"] = FIBSEQ,
             ["fibrange"] = FIBRANGE,
             ["fibinfo"] = FIBINFO,
+            ["matchval"] = MATCHVAL,
+            ["checkpattern"] = CHECKPATTERN,
         };
 
         return new Provider
@@ -428,7 +430,7 @@ internal static partial class Program
             (@"\bt", "\u00e9t\u00e9", "at"),
             (@"\Bt", "at", "\u00e9t\u00e9"),
             (@"t\B", "ta", "\u00e9t\u00e9"),
-            // In a class \b is a backspace, and \s is left as it was.
+            // In a class \b is a backspace, and \s takes a no-break space.
             (@"^[\b]$", "\b", "b"),
             (@"^\w\s\w$", "a\u00a0b", "a-b"),
         };
@@ -554,6 +556,7 @@ internal static partial class Program
         TestCase("match: a pattern's \\d, \\w and \\b are ASCII's", PatternClasses);
 
         ExtSuite();
+        PatternSuite();
         LiveSuite();
 
         Console.WriteLine("\n" + passcount + " passed, " + failcount + " failed");

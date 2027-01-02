@@ -1,29 +1,64 @@
 # Status — where the next session starts
 
-Live snapshot: the release state under "In flight" is current as of 2026-10-16;
-everything from "Pick up first" on was last reviewed 2026-08-25 and is kept as it
-stood then. The register in [`progress.md`](progress.md) is the
-per-item authority and [`handover.md`](handover.md) is the durable record;
-this file says what is in flight right now, what is blocked on a human, and
-what to pick up first. Update it at the end of a session, or delete it once it
-goes stale — a wrong status file is worse than none.
+Live snapshot: the first three paragraphs under "In flight" are current as of
+2027-01-02, and the rest of that section as of 2026-10-16; everything from
+"Pick up first" on was last reviewed 2026-08-25 and is kept as it stood then,
+but for two notes dated 2027-01-01 and 2027-01-02 under "Known defects". The
+register in [`progress.md`](progress.md) is the per-item authority and
+[`handover.md`](handover.md) is the durable record; this file says what is in
+flight right now, what is blocked on a human, and what to pick up first.
+Update it at the end of a session, or delete it once it goes stale — a wrong
+status file is worse than none.
 
 
 ## In flight
 
-**Unreleased: register 4.19 and 4.20.** voxgig/omni#57
-ports the live-object fixes to every port where they apply, and
-voxgig/omni#56 makes the struct compat provider delegate to its SDK; both
-change shipped code, and neither is in a release yet. Register 4.21 and
-4.22, added on 2026-12-25, change shipped code in c, cpp and swift
-(voxgig/omni#85, voxgig/omni#84), and are unreleased too. Register 4.23 and
-4.24, added on 2026-12-28, change how the ports each row names write and
-read a number (voxgig/omni#87, voxgig/omni#88), and are unreleased as well.
-Every omni PR through
-#80 is merged. (No `main`
-hash here on purpose: this file is the starting point for the next session, and
-a tip recorded in the same commit that moves the tip is false the moment it
-merges.)
+**Nothing is in flight.** The fsharp port, register 4.45, merged in the pull
+request that changed this sentence. Nothing tests through it yet: the fsharp
+ports of voxgig/struct, voxgig/plugin, and voxgig/sekreto do once they merge.
+**Row 4.46 has not started:** csharp parts from the canonical in six places.
+
+The pattern subset, register 4.36 to 4.44, merged in pull request 120. A
+`/pattern/` want is held to one
+stated subset (`DOCS.md` §2.8) by a gate, `checkpattern`, which every port but
+boru carries, and inside the subset each port answers as the canonical's
+`RegExp` does, over UTF-16 units, up to the limits of an engine that §9 gives.
+`spec/ext.aon` holds 339 entries for it in the section `pattern`, and
+`tools/check-spec-patterns.js`, which `make spec-check` and CI both run, reads
+the wants of a compiled spec. Rows 4.36, 4.37 and 4.39 to 4.44 are `DONE`.
+**Row 4.38 waits for a decision:** how a text want is folded past ASCII, where
+fifteen ports part from `toLowerCase()`. boru is held and has no gate. Three
+things reach a consumer. A pattern outside the subset fails its entry with the
+gate's sentence, where it went to an engine as written. A perl subject is
+handed characters where it was handed bytes, and voxgig/struct's perl bridge
+has to stop decoding them (row 4.39). And a consumer that copies a port by
+file takes one file more in fifteen of them, which each port's README names.
+
+**Released: 0.3.0, on 2026-12-15.** `@voxgig/omni` and `@voxgig/omni-js` 0.3.0
+are on npm, each with a SLSA v1 provenance attestation, and the tags
+`typescript/v0.3.0`, `javascript/v0.3.0`, `clojure/v0.3.0` and `dart/v0.3.0`
+are at `f9c0720`, the merge of pull request 83. That was read from the registry
+and from the remote's tags on 2027-01-01; the attestations' digests were not
+checked against the tarballs. The release carries register 4.19 and 4.20
+(voxgig/omni#57, voxgig/omni#56), which this file called unreleased until now.
+go, rust and lean have no v0.3.0 tag: neither row changed them. Nothing under
+`typescript/` or `javascript/` differs between that tag and the merge of pull
+request 102.
+
+**Unreleased: register 4.21 to 4.45.** Rows 4.21 and 4.22 merged in pull
+request 86 and rows 4.23 and 4.24 in pull request 89, both on 2026-12-28; rows
+4.25 to 4.30 in pull request 96 on 2026-12-30; rows 4.31 to 4.35 in pull
+request 102 on 2027-01-01; rows 4.36 to 4.44 in pull request 120 on
+2027-01-02; row 4.45 in the one that the first paragraph of this section
+means. They change shipped code in the ports each
+row names: how a number is read and written, how a text want is folded, how a
+pattern is matched, and the order of a map's keys in a text. Rows 4.36 to 4.44
+change the two npm ports: `checkpattern` is a new export of each. Among the
+ports changed are the five that release by tag: go, rust, lean, clojure and
+dart have each changed since their newest tag. No version is changed yet.
+Every omni PR through #102 is merged. (No `main` hash here on purpose: this
+file is the starting point for the next session, and a tip recorded in the
+same commit that moves the tip is false the moment it merges.)
 
 **voxgig/struct, as of 2026-08-25 and not re-checked since:** nothing was open,
 and the port migration was finished: all sixteen
@@ -38,16 +73,18 @@ whose zig conclusion #119 corrected.
 **The npm pair is published with provenance.** `@voxgig/omni` and
 `@voxgig/omni-js` are released over trusted publishing (OIDC), each carrying a
 SLSA v1 attestation whose subject digest matches the published tarball. 0.2.0
-is the released pair (tags `typescript/v0.2.0`, `javascript/v0.2.0`, cut from
-`e9cb45a` on 2026-10-16), carrying the `ctxargs`, `fn`, `wait` and `all`
-capabilities of register 4.18. Its first npm consumer is voxgig/likeness, whose
+(tags `typescript/v0.2.0`, `javascript/v0.2.0`, cut from `e9cb45a` on
+2026-10-16) carries the `ctxargs`, `fn`, `wait` and `all` capabilities of
+register 4.18, and 0.3.0 has followed it, as said above. The first npm
+consumer of 0.2.0 is voxgig/likeness, whose
 TypeScript port takes `@voxgig/omni` 0.2.0 (voxgig/likeness#9); likeness's
 other ports pin omni by checkout, or by the go tag below.
 
 Five more ports are consumable by **git ref** (register 4.16), now at
 **v0.2.0**: `go/v0.2.0`, `clojure/v0.2.0` and `lean/v0.2.0` at `2b2d434`, and
 `rust/v0.2.0` and `dart/v0.2.0` at `431cdee`, all cut 2026-10-16 from `main`
-through `tag.yml`; the v0.1.0 tags remain. voxgig/likeness#12 consumes the go
+through `tag.yml`; the v0.1.0 tags remain, and clojure and dart carry `v0.3.0`
+too, at `f9c0720`. voxgig/likeness#12 consumes the go
 tag through `proxy.golang.org`. The v0.1.0 verification below is as it stood on
 2026-08-25 and has not been re-checked since. **All five were verified end to end against
 live infrastructure** — `proxy.golang.org` serves `github.com/voxgig/omni/go
@@ -262,6 +299,13 @@ findings still carry open, measurable work:
   Go/Java/Swift/Elixir/Clojure.
 - **OM-5** — catastrophic regex backtracking, with no step limit or
   memoisation in the reference engine (`rust/src/regex.rs`) or its lua peer.
+  **2027-01-02:** register 4.36 answers it in those two and in the six other
+  ports with an engine of their own. A pattern is held to a subset whose
+  counts are bounded, and the eight carry one step matcher that neither
+  backtracks nor recurses on the text. The ports that hand a pattern to their
+  language's engine keep that engine's backtracking and its limits, the
+  canonical among them; `DOCS.md` §9 gives the limits that were measured, and
+  no entry pins one.
 
 Only **OM-1** is closed outright. Either give the four register rows or
 record why they are `DECIDED-NO`; leaving them in a design note only is how
@@ -283,7 +327,10 @@ the consumer** — voxgig/omni#32 turned `Json.map` into an insertion-ordered
 association list throughout. That is the shape of the fix for these three.
 
 It does not bite the current corpora — `deepequal` is order-independent and no
-spec asserts a serialised key order — but it means the migrated rust, elixir
+spec asserts a serialised key order (**2027-01-01:** the `keys` group of
+`spec/ext.aon` now pins the order `jsonstr` writes, which is sorted and so does
+not depend on the order a map holds; the sentence stands for the order of
+insertion) — but it means the migrated rust, elixir
 and lean suites cannot detect a `keysof`/`items`/`jsonify` ordering regression,
 and any future `__EXACT__`-style leaf comparing rendered JSON would fail in
 those three and nowhere else. Worth a register row if it is to be fixed.

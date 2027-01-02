@@ -269,11 +269,22 @@ function M.quote(val)
   return table.concat(out)
 end
 
---- Order two strings by their bytes. `<` follows the locale's collation.
+-- EE and EF lead U+E000 to U+FFFF, which UTF-16 puts after every character
+-- past the BMP. Every other byte of UTF-8 orders as its units do.
+local function unitrank(byte)
+  if 0xee == byte or 0xef == byte then
+    return byte + 0x100
+  end
+  return byte
+end
+
+--- Order two strings by UTF-16 unit, as JavaScript does, reading their
+-- bytes. `<` follows the locale's collation.
 function M.bytesbefore(a, b)
   for index = 1, math.min(#a, #b) do
-    if a:byte(index) ~= b:byte(index) then
-      return a:byte(index) < b:byte(index)
+    local x, y = a:byte(index), b:byte(index)
+    if x ~= y then
+      return unitrank(x) < unitrank(y)
     end
   end
   return #a < #b

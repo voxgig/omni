@@ -30,8 +30,12 @@ A subject is `(fn [args] ...)` over a vector of JSON values.
 | `src/voxgig/omni/runner.clj` | the runner |
 | `src/voxgig/omni/util.clj` | clone, deep equality, path lookup, walk, stringify |
 | `src/voxgig/omni/json.clj` | the JSON parser |
+| `src/voxgig/omni/subset.clj` | the pattern subset: the gate behind `checkpattern`, and the translator for `java.util.regex` |
 | `test/voxgig/omni/test/fib.clj` | the system under test |
 | `test/voxgig/omni/test/main.clj` | the shared conformance suite |
+
+`src/voxgig/omni/runner.clj` requires `src/voxgig/omni/subset.clj`, so a
+consumer that copies this port's files takes that file too.
 
 ## Notes
 
@@ -40,3 +44,11 @@ A subject is `(fn [args] ...)` over a vector of JSON values.
 - `(= 5 5.0)` is false in Clojure, so `deepequal` compares numbers with
   `==`.
 - Absence is the `::u/absent` keyword; `nil` is a real JSON null.
+- A `/pattern/` want is matched by `java.util.regex` with no flag, after
+  `runner/checkpattern` has taken its source. `subset.clj` writes the
+  source again for that engine, and hands it the text with each half of a
+  character past the BMP as a character of its own, so that a pattern and
+  a text are read by UTF-16 unit, as in the canonical. A source outside
+  the subset is refused with one sentence: `runner/matchval` throws it in
+  an `omni-error`, and the runner fails the entry with it. The subset is
+  in `DOCS.md`, section 2.8.

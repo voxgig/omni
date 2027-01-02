@@ -189,8 +189,11 @@ pub fn jsonstr(val: &Json) -> String {
             format!("[{}]", parts.join(","))
         }
         Json::Map(map) => {
-            // BTreeMap iterates in key order, so this is already sorted.
-            let parts: Vec<String> = map
+            // BTreeMap orders keys by code point, which puts a key past the
+            // BMP after every other; JavaScript orders them by UTF-16 unit.
+            let mut entries: Vec<(&String, &Json)> = map.iter().collect();
+            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            let parts: Vec<String> = entries
                 .iter()
                 .map(|(key, entry)| format!("{}:{}", quote(key), jsonstr(entry)))
                 .collect();

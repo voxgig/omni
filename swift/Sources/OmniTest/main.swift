@@ -584,7 +584,7 @@ func checkpatternclasses() throws {
     ("\\bt", "\u{e9}t\u{e9}", "at"),
     ("\\Bt", "at", "\u{e9}t\u{e9}"),
     ("t\\B", "ta", "\u{e9}t\u{e9}"),
-    // \s is left as it was.
+    // \s takes a no-break space.
     ("^\\w\\s\\w$", "a\u{a0}b", "a-b"),
   ]
   for (pattern, matched, unmatched) in rows {
@@ -780,6 +780,7 @@ testcase("parse: an exponent at the edge of Int is read beside many digits") { t
 testcase("match: a pattern's \\d, \\w and \\b are ASCII's") { try checkpatternclasses() }
 
 extsuite()
+patternsuite()
 
 print("\n\(passcount) passed, \(failcount) failed")
 

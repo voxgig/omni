@@ -80,7 +80,7 @@ let main args =
         "__UNDEF__ does not match a literal \"__UNDEF__\" in the data"
         (detects "wrongundef" "expected absent at out.a" FIBUNDEFLITERAL)
 
-    testcase "an unreadable pattern fails its own entry" (detects "badregex" "match failed at out.label" FIBINFO)
+    testcase "an unreadable pattern fails its own entry" (detects "badregex" "outside the subset: a group that does not close" FIBINFO)
 
     testcase "reports entry index and id" (fun () ->
         let set = entries [ [ "in", 1.0; "out", 1.0 ]; [ "id", "x#2"; "in", 2.0; "out", 42.0 ] ]
@@ -163,6 +163,7 @@ let main args =
         pack.RunSet(pack.Set "g", FIB))
 
     Ext.run ()
+    Pattern.run ()
     Live.run ()
 
     printfn "\n%d passed, %d failed" passcount failcount

@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Util.fs" />
+    <Compile Include="Pattern.fs" />
     <Compile Include="Runner.fs" />
   </ItemGroup>
 </Project>

@@ -27,7 +27,7 @@ A subject is `fn args -> ... end` over a list of JSON values.
 
 | File | Contents |
 |---|---|
-| `lib/runner.ex` | the runner |
+| `lib/runner.ex` | the runner, and the pattern subset: the gate `checkpattern`, and the pattern `:re` is handed |
 | `lib/util.ex` | clone, deep equality, path lookup, walk, stringify |
 | `lib/json.ex` | the JSON parser |
 | `lib/fib.ex` | the system under test |
@@ -38,10 +38,18 @@ A subject is `fn args -> ... end` over a list of JSON values.
 - No Jason, no Poison: `json.ex` parses into native maps (string keys),
   lists, floats, booleans and nil. Elixir gained a built-in JSON module
   only in 1.18; omni supports older releases too.
-- `Regex` provides `/pattern/` matching, over the bytes of the text. Its
-  `\w` and `\b` take the letters of Latin-1, where the canonical port takes
-  ASCII's alone, so the runner spells those two out before a pattern is
-  compiled: `\w` does not match `é`.
+- Erlang's `:re` matches a `/pattern/`, though never the one the author
+  wrote. `Runner.checkpattern` takes the source first: one outside the
+  subset is refused with one sentence, which `matchval` raises as an
+  `OmniError`. From a source inside it the runner writes a new pattern, with
+  every class as explicit ranges, and reads the text by UTF-16 code unit. So
+  `^` and `$` are the two ends of the text, `\w` does not match `é`, and `.`
+  takes half of a character past the BMP.
+- A text is a binary, read as UTF-8. A run of bytes that is no UTF-8 is read
+  as one U+FFFD, as a browser reads it.
+- `:re` compiles a pattern up to a size of its own, and gives up on a match
+  that backtracks too often. Either one is an error, whose message says
+  `pattern the engine refuses`, and never a no.
 - Erlang has no infinite float. A number past the double range, such as
   `1e999`, which the canonical reads as `Infinity`, is read as the whole
   number 2^1024, or its negative. It is a number, every float is below it,

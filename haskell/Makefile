@@ -6,6 +6,7 @@ build:
 
 test: build
 	./build/omnitest
+	LC_ALL=C ./build/omnitest
 
 clean:
 	rm -rf build

@@ -182,11 +182,44 @@ defmodule Voxgig.Omni.Util do
     end
   end
 
+  # Whether a byte may follow the lead of a sequence of three bytes or four.
+  defguardp follows(lead, next)
+            when (lead in 0xE1..0xEC and next in 0x80..0xBF) or
+                   (lead in 0xEE..0xEF and next in 0x80..0xBF) or
+                   (lead in 0xF1..0xF3 and next in 0x80..0xBF) or
+                   (0xE0 == lead and next in 0xA0..0xBF) or
+                   (0xED == lead and next in 0x80..0x9F) or
+                   (0xF0 == lead and next in 0x90..0xBF) or
+                   (0xF4 == lead and next in 0x80..0x8F)
+
+  @doc """
+  The characters of a text, its bytes read as UTF-8. A run of bytes that is no
+  UTF-8 is one U+FFFD, and the byte that ended the run is read again, as a
+  browser reads it.
+  """
+  def chars(<<char::utf8, rest::binary>>), do: [char | chars(rest)]
+
+  def chars(<<lead, next, last, rest::binary>>)
+      when 0xF0 <= lead and follows(lead, next) and last in 0x80..0xBF,
+      do: [0xFFFD | chars(rest)]
+
+  def chars(<<lead, next, rest::binary>>) when follows(lead, next), do: [0xFFFD | chars(rest)]
+  def chars(<<_, rest::binary>>), do: [0xFFFD | chars(rest)]
+  def chars(<<>>), do: []
+
+  @doc "The UTF-16 units of a text: a character past the BMP is two."
+  def units(text) do
+    Enum.flat_map(chars(text), fn
+      char when char < 0x10000 -> [char]
+      char -> [0xD800 + div(char - 0x10000, 0x400), 0xDC00 + rem(char, 0x400)]
+    end)
+  end
+
   @doc "Render a string as a JSON string literal."
   def quote_str(val) do
     escaped =
       val
-      |> String.to_charlist()
+      |> chars()
       |> Enum.map(fn ch ->
         case ch do
           ?" -> "\\\""
@@ -217,10 +250,12 @@ defmodule Voxgig.Omni.Util do
     end
   end
 
+  # The canonical sorts keys by unit: a character past the BMP comes before one
+  # from U+E000 up.
   defp map_body(val) do
     val
     |> Map.keys()
-    |> Enum.sort()
+    |> Enum.sort_by(&units(to_string(&1)))
     |> Enum.map_join(",", fn key -> quote_str(to_string(key)) <> ":" <> jsonstr(Map.get(val, key)) end)
   end
 

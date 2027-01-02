@@ -7,12 +7,14 @@ comprehensive guide).
 
 > **TL;DR**
 > 1. **TypeScript is canonical.** Behaviour is defined by
->    [`typescript/src/Runner.ts`](typescript/src/Runner.ts) and
->    [`typescript/src/Util.ts`](typescript/src/Util.ts). Every other port is
->    a translation of those two files.
-> 2. **`spec/fib.aon` is the contract.** It runs against every port (via
->    the generated `spec/fib.json`). If a port disagrees with it, the port
->    is wrong.
+>    [`typescript/src/Runner.ts`](typescript/src/Runner.ts),
+>    [`typescript/src/Util.ts`](typescript/src/Util.ts) and
+>    [`typescript/src/Pattern.ts`](typescript/src/Pattern.ts). Every other
+>    port is a translation of those three files.
+> 2. **`spec/fib.aon` is the contract**, with `spec/ext.aon` beside it for
+>    the entry capabilities and the pattern subset. Both run against every
+>    port (via the generated `spec/fib.json` and `spec/ext.json`). If a
+>    port disagrees with them, the port is wrong.
 > 3. **Change the canonical first, then propagate.** A behaviour change
 >    means: edit the TypeScript, adjust the spec, then update *every* port
 >    and re-run its tests.
@@ -81,11 +83,14 @@ TypeScript, case for case, in idiomatic local style."
 ├── spec/
 │   ├── fib.aon      # the shared test corpus - the contract, edit this
 │   ├── fib.json       # generated from fib.aon; what the ports read
+│   ├── ext.aon        # entry capabilities, and the pattern subset's pins
+│   ├── ext.json       # generated from ext.aon
 │   └── def/
 │       └── omni-spec.aon  # the spec-format shape, in aontu
 ├── tools/
 │   ├── build-spec.js      # compiles spec/*.aon -> spec/*.json
 │   ├── check-spec-shape.js # unifies each spec with the format shape
+│   ├── check-spec-patterns.js # holds each spec's wants to the pattern subset
 │   ├── package.json       # tools/ is a node project (@voxgig/model)
 │   ├── check_parity.py    # every port defines the canonical API
 │   ├── check_prose.py     # the prose gate's second half; prints the page set
@@ -113,7 +118,7 @@ directory and use its `Makefile`.
 | PHP | `php/` | `php test/run.php` | assoc-array JSON model |
 | Perl | `perl/` | `prove -Ilib -It t/` | `JSON::PP` + `Test::More` (core) |
 | Lua | `lua/` | `lua5.4 test/run.lua` | in-tree JSON + regex; explicit NULL/ABSENT |
-| Go | `go/` | `go test ./...` | errors returned, not panicked |
+| Go | `go/` | `go test -count=1 ./...` | errors returned, not panicked |
 | Rust | `rust/` | `cargo test` | in-tree JSON + regex |
 | Java | `java/` | `make test` | plain `javac`; in-tree JSON |
 | C# | `csharp/` | `make test` | BCL only; runs the built binary, not `dotnet run` |
@@ -121,7 +126,7 @@ directory and use its `Makefile`.
 | Kotlin | `kotlin/` | `make test` | `kotlinc` to a jar; in-tree JSON |
 | Scala | `scala/` | `make test` | Scala 3; immutable values |
 | Clojure | `clojure/` | `make test` | in-tree JSON; `==` for numbers |
-| C | `c/` | `make test` | C99, `-Werror`; pool allocator; POSIX regex |
+| C | `c/` | `make test` | C99, `-Werror`; pool allocator; in-tree regex |
 | C++ | `cpp/` | `make test` | header-only C++17, `-Werror` |
 | Zig | `zig/` | `make test` | 0.16 module flags; failures returned |
 | Swift | `swift/` | `make test` | SwiftPM; in-tree JSON |
@@ -260,10 +265,16 @@ release from main would have dropped.
 - **A subject must never raise the runner's own failure type.** Each fib
   library defines its own error (`FibError`, `Fib_error`, ...). A subject
   that threw `OmniError` could fake a passing `err` expectation.
-- **The regex engine is ported, not reimplemented.** Lua, Rust, OCaml,
-  Haskell, Zig and Lean carry the same backtracking engine
-  (`rust/src/regex.rs` is the reference); C uses POSIX ERE with escape
-  translation; the rest use their standard library. Keep them in step.
+- **A `/pattern/` is held to one subset, by a gate every port carries.**
+  `typescript/src/Pattern.ts` is the gate, `checkpattern`, and every other
+  port's is a translation of it, sentence for sentence. TypeScript,
+  JavaScript and Dart then hand the source to `RegExp`. The thirteen ports
+  with an engine in their standard library write a new pattern for it
+  from the parsed source, and never hand it the author's. C, C++, Rust,
+  Zig, Haskell, Lean, Lua and OCaml carry the same step matcher, which
+  walks the text once and does not backtrack. A change to the subset is a
+  change to `DOCS.md` §2.8, to the `pattern` section of `spec/ext.aon`
+  and to every port: keep them in step. boru is held and has no gate.
 - **Toolchains may be missing.** If a port cannot be built in your
   environment, say so - do not guess that a change works.
 

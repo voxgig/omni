@@ -6,8 +6,6 @@
 package voxgig.omni
 
 import java.io.File
-import java.util.regex.Pattern
-import java.util.regex.PatternSyntaxException
 import kotlin.math.truncate
 
 /** The function under test. Arguments arrive as JSON values. */
@@ -173,30 +171,57 @@ fun errify(err: Throwable): Json =
 
 fun errmessage(err: Throwable): String = err.message ?: (err::class.simpleName ?: "Error")
 
-/** Match one leaf: /regex/ or case-insensitive substring for strings. */
-fun matchval(check: Json, base: Json): Boolean {
+/**
+ * Match one leaf: a /pattern/ of the subset, or a case-insensitive
+ * substring. A pattern outside the subset is an OmniError.
+ */
+fun matchval(check: Json, base: Json): Boolean =
+    when (val verdict = matchleaf(check, base)) {
+        is String -> throw OmniError("omni: $verdict")
+        else -> verdict as Boolean
+    }
+
+/** Null when the source of a pattern is in the subset, otherwise one sentence. */
+fun checkpattern(source: String): String? = Subset.checkpattern(source)
+
+// The source of a want that is a pattern: it stands in slashes, with at
+// least one unit between them and no line end among them.
+private fun sourceof(want: String): String? {
+    val last = want.length - 1
+    if (last < 2 || '/' != want[0] || '/' != want[last]) {
+        return null
+    }
+    for (index in 1 until last) {
+        val unit = want[index].code
+        if (0x0a == unit || 0x0d == unit || 0x2028 == unit || 0x2029 == unit) {
+            return null
+        }
+    }
+    return want.substring(1, last)
+}
+
+// Whether the want is found in the value, a Boolean, or the gate's sentence
+// for a pattern outside the subset, a String.
+private fun matchleaf(check: Json, base: Json): Any {
     if (deepequal(check, base)) {
         return true
     }
 
-    val text = check.asstr
-    if (null != text) {
+    val want = check.asstr
+    if (null != want) {
         // An empty want would substring-match anything.
-        if (text.isEmpty()) {
+        if (want.isEmpty()) {
             return false
         }
 
         val basestr = stringify(base)
 
-        if (2 < text.length && text.startsWith("/") && text.endsWith("/")) {
-            return try {
-                Pattern.compile(text.substring(1, text.length - 1)).matcher(basestr).find()
-            } catch (err: PatternSyntaxException) {
-                false
-            }
+        val source = sourceof(want)
+        if (null != source) {
+            return Subset.find(source, basestr)
         }
 
-        return basestr.lowercase().contains(text.lowercase())
+        return basestr.lowercase().contains(want.lowercase())
     }
 
     return deepequal(check, base)
@@ -544,7 +569,7 @@ class RunPack(
         if (!entryerr.isnone) {
             val istrue = entryerr is Json.Bool && entryerr.value
 
-            if (istrue || matchval(entryerr, Json.str(errmessage(err)))) {
+            if (istrue || found(label, index, entry, entryerr, Json.str(errmessage(err)))) {
                 val check = entry.get("match")
                 if (!check.isnone) {
                     val base = Json.map(
@@ -649,7 +674,7 @@ class RunPack(
             )
         }
 
-        if (matchval(check, baseval)) {
+        if (found(label, index, entry, check, baseval)) {
             return
         }
 
@@ -658,6 +683,13 @@ class RunPack(
             stringify(check), stringify(baseval),
         )
     }
+
+    // The runner's own use of a want: a pattern the gate refuses fails the entry.
+    private fun found(label: String, index: Int, entry: Json, check: Json, base: Json): Boolean =
+        when (val verdict = matchleaf(check, base)) {
+            is String -> throw fail(label, index, entry, verdict)
+            else -> verdict as Boolean
+        }
 
     // The label of one entry, for failure messages.
     private fun entryref(label: String, index: Int, entry: Json): String {

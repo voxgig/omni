@@ -17,6 +17,7 @@ local fib = require('fib')
 local ONLY = arg[1]
 local PASSCOUNT = 0
 local FAILCOUNT = 0
+local NOTRUNCOUNT = 0
 
 -- tools/comma_locale.sh runs the suite a second time, in the locale it sets.
 local DECIMALPOINT = os.getenv('OMNI_DECIMAL_POINT')
@@ -120,6 +121,13 @@ local function FIBCTX(ctx)
   })
 end
 
+-- What a body returns when it cannot run here: the test is counted apart.
+local NOTRUN = {}
+
+local function notrun(why)
+  return setmetatable({ why = why }, NOTRUN)
+end
+
 local function testcase(name, body)
   if nil ~= ONLY and name ~= ONLY then
     return
@@ -127,7 +135,10 @@ local function testcase(name, body)
 
   local ok, err = pcall(body)
 
-  if ok then
+  if ok and NOTRUN == getmetatable(err) then
+    NOTRUNCOUNT = NOTRUNCOUNT + 1
+    print('skip - ' .. name .. ': not run: ' .. err.why)
+  elseif ok then
     PASSCOUNT = PASSCOUNT + 1
     print('ok   - ' .. name)
   else
@@ -440,16 +451,28 @@ if nil ~= DECIMALPOINT then
   end)
 end
 
--- %w and %s, and `<` on two strings, follow the locale the program adopted.
-local function checkbytes()
+-- %w and %s, string.lower, and `<` on two strings follow the locale the
+-- program adopted. A byte that is no UTF-8 is read as U+FFFD, in a text and
+-- in a pattern, so it is a letter in no locale.
+local function checklocale()
   for _, entry in ipairs({
     { '/^[a-z]+$/', 'fib', true }, { '/^[a-z]$/', 'B', false }, { '/^[A-Z]$/', 'b', false },
     { '/^[Z-a]$/', '_', true }, { '/^\\w$/', '\xe9', false }, { '/^\\W$/', '\xe9', true },
     { '/^[\\w]$/', '\xdd', false }, { '/^\\s$/', '\xa0', false }, { '/^[a-\xff]$/', '\xe9', true },
+    { '/^\\ufffd$/', '\xe9', true }, { '/^\xe9$/', '\xdd', true }, { '/^[a-\xff]$/', '\u{100}', true },
+    { '/a\\b/', 'a\xe9', true }, { '/\\Bb/', '\xe9b', false },
+    { 'INDEX', 'fib: negative index: -3', true },
   }) do
     if entry[3] ~= runner.matchval(entry[1], entry[2]) then
       error('omni: ' .. entry[1] .. ' on ' .. u.quote(entry[2]) .. ' in ' .. os.setlocale(), 0)
     end
+  end
+
+  local posix = '/^[[:alpha:]]$/'
+  local ok, err = pcall(runner.matchval, posix, '\xe9')
+  if ok or not runner.isomnierror(err) or 'omni: pattern outside the subset: '
+    .. 'a [ in a class (write \\[) at 2: ' .. posix ~= runner.errmessage(err) then
+    error('omni: ' .. posix .. ' is not refused by name in ' .. os.setlocale(), 0)
   end
 
   local keys = u.jsonstr(u.parse('{"a":1,"B":2,"_":3,"Z":4,"b":5}'))
@@ -466,23 +489,148 @@ local function checkbytes()
   end, 'wait names no entry: B')
 end
 
--- tools/comma_locale.sh names a locale of one byte a character where it has one.
-testcase('locale: a class, a range and an order of keys go by bytes', function()
-  checkbytes()
+testcase('locale: a pattern, the text fold and the order of keys do not follow it', checklocale)
 
+-- tools/comma_locale.sh names a locale of one byte a character where it has one.
+testcase('locale: nor a locale of one byte a character', function()
   local byte = os.getenv('OMNI_BYTE_LOCALE')
-  if nil ~= byte and '' ~= byte then
-    local was = os.setlocale()
-    if nil == os.setlocale(byte) then
-      error('omni: no locale ' .. byte, 0)
+  if nil == byte or '' == byte then
+    return notrun('OMNI_BYTE_LOCALE names no such locale')
+  end
+
+  local was = os.setlocale()
+  if nil == os.setlocale(byte) then
+    error('omni: no locale ' .. byte, 0)
+  end
+  local ok, err = pcall(checklocale)
+  if nil == os.setlocale(was) then
+    error('omni: the run\'s locale was not put back: ' .. was, 0)
+  end
+  if not ok then
+    error(err, 0)
+  end
+end)
+
+-- The bytes of a text, and the UTF-16 units they are read as. A run that is
+-- no UTF-8 is one U+FFFD, and the byte that ended it is read again.
+local UTF8UNITS = {
+  { { 0x41 }, { 0x0041 } },
+  { { 0x7F }, { 0x007F } },
+  { { 0xC2, 0x80 }, { 0x0080 } },
+  { { 0xC3, 0xA9 }, { 0x00E9 } },
+  { { 0xDF, 0xBF }, { 0x07FF } },
+  { { 0xE0, 0xA0, 0x80 }, { 0x0800 } },
+  { { 0xE4, 0xB8, 0xAD }, { 0x4E2D } },
+  { { 0xED, 0x9F, 0xBF }, { 0xD7FF } },
+  { { 0xEE, 0x80, 0x80 }, { 0xE000 } },
+  { { 0xEF, 0xBF, 0xBD }, { 0xFFFD } },
+  { { 0xEF, 0xBF, 0xBF }, { 0xFFFF } },
+  { { 0xF0, 0x90, 0x80, 0x80 }, { 0xD800, 0xDC00 } },
+  { { 0xF0, 0x9F, 0x98, 0x80 }, { 0xD83D, 0xDE00 } },
+  { { 0xF4, 0x8F, 0xBF, 0xBF }, { 0xDBFF, 0xDFFF } },
+  { { 0xEF, 0xBB, 0xBF, 0x41 }, { 0xFEFF, 0x0041 } },
+  { { 0x80 }, { 0xFFFD } },
+  { { 0xBF }, { 0xFFFD } },
+  { { 0xC3 }, { 0xFFFD } },
+  { { 0xC3, 0x41 }, { 0xFFFD, 0x0041 } },
+  { { 0xE2, 0x82 }, { 0xFFFD } },
+  { { 0xE2, 0x82, 0x41 }, { 0xFFFD, 0x0041 } },
+  { { 0xF0, 0x9F, 0x98 }, { 0xFFFD } },
+  { { 0xF0, 0x9F, 0x41 }, { 0xFFFD, 0x0041 } },
+  { { 0xC0, 0x80 }, { 0xFFFD, 0xFFFD } },
+  { { 0xC1, 0xBF }, { 0xFFFD, 0xFFFD } },
+  { { 0xE0, 0x80, 0x80 }, { 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xE0, 0x9F, 0xBF }, { 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xF0, 0x80, 0x80, 0x80 }, { 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xF0, 0x8F, 0xBF, 0xBF }, { 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xED, 0xA0, 0x80 }, { 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xED, 0xBF, 0xBF }, { 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80 },
+    { 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xF4, 0x90, 0x80, 0x80 }, { 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xF5, 0x80, 0x80, 0x80 }, { 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xF8, 0x88, 0x80, 0x80, 0x80 }, { 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD } },
+  { { 0xFE }, { 0xFFFD } },
+  { { 0xFF }, { 0xFFFD } },
+  { { 0x41, 0xFF, 0x42 }, { 0x0041, 0xFFFD, 0x0042 } },
+  { { 0x61, 0xF1, 0x80, 0x80, 0xE1, 0x80, 0xC2, 0x62, 0x80, 0x63, 0x80, 0xBF, 0x64 },
+    { 0x0061, 0xFFFD, 0xFFFD, 0xFFFD, 0x0062, 0xFFFD, 0x0063, 0xFFFD, 0xFFFD, 0x0064 } },
+}
+
+-- What another rule of reading would find, and three wants that are texts.
+local UTF8WANTS = {
+  { { 0xC3 }, '/^\\u00c3$/', false },
+  { { 0xC3 }, '/^$/', false },
+  { { 0xC3 }, '/^\\ufffd\\ufffd$/', false },
+  { { 0xE2, 0x82 }, '/^\\ufffd\\ufffd$/', false },
+  { { 0xF0, 0x9F, 0x98 }, '/^\\ufffd\\ufffd\\ufffd$/', false },
+  { { 0xED, 0xA0, 0x80 }, '/^\\ufffd$/', false },
+  { { 0xED, 0xA0, 0x80 }, '/^.$/', false },
+  { { 0xF0, 0x9F, 0x98, 0x80 }, '/^.$/', false },
+  { { 0xEF, 0xBB, 0xBF, 0x41 }, '/^A$/', false },
+  { { 0x41, 0xFF, 0x42 }, '/^AB$/', false },
+  { { 0x41, 0xFF, 0x42 }, 'b', true },
+  { { 0xC3 }, 'a', false },
+  { { 0xF0, 0x9F, 0x98 }, 'x', false },
+}
+
+local function bytestext(bytes)
+  return string.char(table.unpack(bytes))
+end
+
+local function hexlist(numbers)
+  local out = {}
+  for index, number in ipairs(numbers) do
+    out[index] = string.format('%02X', number)
+  end
+  return table.concat(out, ' ')
+end
+
+-- The pattern that finds these units and no others: each by its number, and
+-- a character past the BMP as itself, since the gate takes no half.
+local function unitswant(units)
+  local out = { '/^' }
+  local at = 1
+  while at <= #units do
+    local unit = units[at]
+    if 0xD800 <= unit and unit <= 0xDBFF then
+      out[#out + 1] = utf8.char(0x10000 + (unit - 0xD800) * 0x400 + (units[at + 1] - 0xDC00))
+      at = at + 2
+    else
+      out[#out + 1] = string.format('\\u%04x', unit)
+      at = at + 1
     end
-    local ok, err = pcall(checkbytes)
-    if nil == os.setlocale(was) then
-      error('omni: the run\'s locale was not put back: ' .. was, 0)
+  end
+  out[#out + 1] = '$/'
+  return table.concat(out)
+end
+
+testcase('a text that is no UTF-8 is read as units, one U+FFFD a run', function()
+  for _, row in ipairs(UTF8UNITS) do
+    if true ~= runner.matchval(unitswant(row[2]), bytestext(row[1])) then
+      error('omni: ' .. hexlist(row[1]) .. ' is not read as ' .. hexlist(row[2]), 0)
     end
-    if not ok then
-      error(err, 0)
+  end
+
+  for _, row in ipairs(UTF8WANTS) do
+    if row[3] ~= runner.matchval(row[2], bytestext(row[1])) then
+      error('omni: ' .. row[2] .. ' on ' .. hexlist(row[1]), 0)
     end
+  end
+end)
+
+testcase('jsonstr: the keys of a map built in code go by UTF-16 unit', function()
+  local map = u.map({})
+  for value, key in ipairs({
+    'b', 'a', '\u{FFEE}', '\u{1F600}', '10', '9', '\u{E9}', 'e\u{301}', 'Z',
+  }) do
+    rawset(map, key, value)
+  end
+
+  local want = '{"10":5,"9":6,"Z":9,"a":2,"b":1,"e\u{301}":8,"\u{E9}":7,"\u{1F600}":4,"\u{FFEE}":3}'
+  local got = u.jsonstr(map)
+  if want ~= got then
+    error('omni: keys in the order ' .. got, 0)
   end
 end)
 
@@ -570,6 +718,7 @@ testcase('parse: a number is spelled as JSON spells it', function()
   end
 end)
 
-print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed')
+print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed'
+  .. (0 < NOTRUNCOUNT and ', ' .. NOTRUNCOUNT .. ' not run' or ''))
 
 os.exit(0 == FAILCOUNT and 0 or 1)

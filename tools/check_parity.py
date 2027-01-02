@@ -36,6 +36,7 @@ CANONICAL = [
     'errify',
     'match',
     'matchval',
+    'checkpattern',
     'nullmodifier',
     'OmniError',
     'SPECVERSION',
@@ -86,8 +87,12 @@ PORTS = {
 SKIP_DIRS = {'node_modules', 'dist', 'build', 'target', '__pycache__', 'bin', 'obj', '.lake'}
 
 # Documented per-port variance. A port may only appear here for a name it
-# genuinely cannot express; the reason is printed on every run.
+# genuinely cannot express, or, while the port is held, one it does not
+# carry yet; the reason is printed on every run.
 EXEMPT = {
+    'boru': {
+        'checkpattern': 'held: the port has no gate, and hands a pattern to its engine as written',
+    },
     'c': {
         'OmniError': 'C has no exception type: failures are returned as messages',
     },

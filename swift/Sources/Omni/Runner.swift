@@ -220,88 +220,33 @@ public func errmessage(_ err: Error) -> String {
   return "\(err)"
 }
 
-// The canonical's \d and \w are ASCII, and its \b is where a \w meets none.
-private let ASCIISETS: [Unicode.Scalar: String] = [
-  "d": "0-9",
-  "D": "\\x00-\\x2f\\x3a-\\U0010ffff",
-  "w": "A-Za-z0-9_",
-  "W": "\\x00-\\x2f\\x3a-\\x40\\x5b-\\x5e\\x60\\x7b-\\U0010ffff",
-]
-
-private func boundary(_ between: Bool) -> String {
-  let word = "[A-Za-z0-9_]"
-  let other = between ? "!" : "="
-  let same = between ? "=" : "!"
-  return "(?:(?<=\(word))(?\(other)\(word))|(?<!\(word))(?\(same)\(word)))"
-}
-
-/// Spell a pattern's \d, \w and \b, and their opposites, as the canonical reads them.
-func asciiclasses(_ source: String) -> String {
-  let scalars = Array(source.unicodeScalars)
-  var text = String.UnicodeScalarView()
-  var depth = 0
-  var quoted = false
-  var at = 0
-
-  func ahead(_ offset: Int) -> Unicode.Scalar? {
-    return at + offset < scalars.count ? scalars[at + offset] : nil
-  }
-
-  while at < scalars.count {
-    let ch = scalars[at]
-    at += 1
-
-    if quoted {
-      // Between \Q and \E every character stands for itself.
-      quoted = !("\\" == ch && "E" == ahead(0))
-      text.append(ch)
-    } else if "\\" == ch, let name = ahead(0) {
-      at += 1
-      if let set = ASCIISETS[name], 0 < depth {
-        text.append(contentsOf: set.unicodeScalars)
-        // A hyphen after a class escape starts no range from it, and two
-        // of them take a set away.
-        if "-" == ahead(0), let after = ahead(1), "]" != after, "-" != after {
-          text.append(contentsOf: "\\-".unicodeScalars)
-          at += 1
-        }
-      } else if let set = ASCIISETS[name] {
-        text.append(contentsOf: "[\(set)]".unicodeScalars)
-      } else if 0 == depth, "b" == name || "B" == name {
-        text.append(contentsOf: boundary("b" == name).unicodeScalars)
-      } else {
-        quoted = "Q" == name
-        text.append(ch)
-        text.append(name)
-      }
-    } else if "[" == ch {
-      // A set may hold a set. A caret opens one with it, and a bracket right
-      // after is a member.
-      depth += 1
-      text.append(ch)
-      if "^" == ahead(0) {
-        text.append("^")
-        at += 1
-      }
-      if "]" == ahead(0) {
-        text.append("]")
-        at += 1
-      }
-    } else {
-      if "]" == ch, 0 < depth {
-        depth -= 1
-      }
-      text.append(ch)
-    }
-  }
-
-  return String(text)
-}
-
-/// Match one leaf: /regex/ or case-insensitive substring for strings.
+/// Match one leaf: /pattern/ or case-insensitive substring for strings. A
+/// pattern outside the subset matches nothing: `checkpattern` says why.
 public func matchval(_ check: Json, _ base: Json) -> Bool {
+  return matchleaf(check, base).found
+}
+
+private let SLASH: UInt16 = 0x2f
+private let LINEENDUNITS: [UInt16] = [0x0a, 0x0d, 0x2028, 0x2029]
+
+// The source of a want that is a pattern, and nil for a text. The form goes
+// by UTF-16 unit: to a String, a slash with a combining mark after it is none.
+private func sourceof(_ want: String) -> String? {
+  let units = Array(want.utf16)
+  guard 3 <= units.count, SLASH == units[0], SLASH == units[units.count - 1] else {
+    return nil
+  }
+  let inner = units[1..<(units.count - 1)]
+  if inner.contains(where: LINEENDUNITS.contains) {
+    return nil
+  }
+  return String(decoding: inner, as: UTF16.self)
+}
+
+// `refused` is the sentence for a want that is a pattern outside the subset.
+private func matchleaf(_ check: Json, _ base: Json) -> (found: Bool, refused: String?) {
   if deepequal(check, base) {
-    return true
+    return (true, nil)
   }
 
   var want = check
@@ -310,34 +255,25 @@ public func matchval(_ check: Json, _ base: Json) -> Bool {
   }
 
   if want.isnone {
-    return base.isnone || NULLMARK == base.asstr
+    return (base.isnone || NULLMARK == base.asstr, nil)
   }
 
   if let text = want.asstr {
     // An empty want is not a wildcard: it matches only an empty string.
     if text.isEmpty {
-      return "" == base.asstr
+      return ("" == base.asstr, nil)
     }
 
     let basestr = stringify(base)
 
-    if 2 < text.count, text.hasPrefix("/"), text.hasSuffix("/") {
-      let pattern = String(text.dropFirst().dropLast())
-      // A pattern the engine refuses is refused as it stands: spelled out, a
-      // class escape that ends a range would be a set of its own.
-      guard nil != (try? NSRegularExpression(pattern: pattern)),
-        let regex = try? NSRegularExpression(pattern: asciiclasses(pattern))
-      else {
-        return false
-      }
-      let range = NSRange(basestr.startIndex..., in: basestr)
-      return nil != regex.firstMatch(in: basestr, range: range)
+    if let source = sourceof(text) {
+      return findpattern(source, basestr)
     }
 
-    return basestr.lowercased().contains(text.lowercased())
+    return (basestr.lowercased().contains(text.lowercased()), nil)
   }
 
-  return deepequal(want, base)
+  return (deepequal(want, base), nil)
 }
 
 /// Convert NULLMARK sentinels back into real nulls.
@@ -749,7 +685,7 @@ public final class RunPack {
         istrue = true
       }
 
-      if istrue || matchval(entryerr, .str(message)) {
+      if try istrue || found(flags, index, entry, entryerr, .str(message)) {
         let check = entry.get("match")
         if !check.isnone {
           let base = Json.mapOf([
@@ -844,13 +780,24 @@ public final class RunPack {
         stringify(check), "absent")
     }
 
-    if matchval(check, baseval) {
+    if try found(flags, index, entry, check, baseval) {
       return
     }
 
     throw fail(
       flags, index, entry, "match failed at \(matchat(path))",
       stringify(check), stringify(baseval))
+  }
+
+  // The runner's own use of a want: a pattern the gate refuses fails the entry.
+  private func found(_ flags: Flags, _ index: Int, _ entry: Json, _ check: Json, _ base: Json)
+    throws -> Bool
+  {
+    let leaf = matchleaf(check, base)
+    if let reason = leaf.refused {
+      throw fail(flags, index, entry, reason)
+    }
+    return leaf.found
   }
 
   // The location of one match leaf, for failure messages.

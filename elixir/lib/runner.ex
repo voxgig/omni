@@ -11,11 +11,431 @@ defmodule Voxgig.Omni.OmniError do
   defexception [:message, :entry]
 end
 
+defmodule Voxgig.Omni.Pattern do
+  @moduledoc """
+  The pattern subset: its gate, and the pattern that `:re` is handed.
+
+  DOCS.md gives the grammar. A source and a text are read by UTF-16 unit, as
+  a RegExp reads them: a character past the BMP is two.
+  """
+
+  alias Voxgig.Omni.Util, as: U
+
+  @maxcount 1000
+  @maxdepth 50
+
+  @digit [{0x30, 0x39}]
+  @word [{0x30, 0x39}, {0x41, 0x5A}, {0x5F, 0x5F}, {0x61, 0x7A}]
+  @space [
+    {0x09, 0x0D},
+    {0x20, 0x20},
+    {0xA0, 0xA0},
+    {0x1680, 0x1680},
+    {0x2000, 0x200A},
+    {0x2028, 0x2029},
+    {0x202F, 0x202F},
+    {0x205F, 0x205F},
+    {0x3000, 0x3000},
+    {0xFEFF, 0xFEFF}
+  ]
+  @lineend [{0x0A, 0x0A}, {0x0D, 0x0D}, {0x2028, 0x2029}]
+
+  @control %{?t => 0x09, ?n => 0x0A, ?v => 0x0B, ?f => 0x0C, ?r => 0x0D}
+
+  # What a backslash may stand before to mean the character itself. In a
+  # class the hyphen joins them.
+  @syntax [?^, ?$, ?\\, ?., ?*, ?+, ??, ?(, ?), ?[, ?], ?{, ?}, ?|, ?/]
+
+  @quantifier [?*, ?+, ??, ?{]
+  @nocount "a { that opens no count (write \\{)"
+
+  # A boundary is spelled out: under `:unicode` the one the engine has takes
+  # the letters of Latin-1.
+  @wordset "[0-9A-Za-z_]"
+  @boundary "(?:(?<=#{@wordset})(?!#{@wordset})|(?<!#{@wordset})(?=#{@wordset}))"
+  @notboundary "(?:(?<=#{@wordset})(?=#{@wordset})|(?<!#{@wordset})(?!#{@wordset}))"
+
+  defguardp ishigh(unit) when unit in 0xD800..0xDBFF
+  defguardp ishalf(unit) when unit in 0xD800..0xDFFF
+
+  # A refusal leaves the gate at once, from whatever depth.
+  defp refuse(what, at), do: throw({:outside, what, at})
+
+  # What a set leaves of the units.
+  defp complement(ranges) do
+    from = [0 | Enum.map(ranges, fn {_low, high} -> high + 1 end)]
+    to = Enum.map(ranges, fn {low, _high} -> low - 1 end) ++ [0xFFFF]
+    Enum.zip(from, to)
+  end
+
+  # The value of so many hex digits and what follows them, or nil.
+  defp hexval(src, 0, val), do: {val, src}
+
+  defp hexval([c | rest], left, val) when c in ?0..?9,
+    do: hexval(rest, left - 1, val * 16 + c - ?0)
+
+  defp hexval([c | rest], left, val) when c in ?A..?F,
+    do: hexval(rest, left - 1, val * 16 + c - ?A + 10)
+
+  defp hexval([c | rest], left, val) when c in ?a..?f,
+    do: hexval(rest, left - 1, val * 16 + c - ?a + 10)
+
+  defp hexval(_src, _left, _val), do: nil
+
+  # Each reader below takes the units left and the index of the first, and
+  # answers with what it read, the units left and the index again.
+
+  # What an escape names. `at` is its backslash, which has been read.
+  defp escape([], at, _inclass), do: refuse("a backslash at the end", at)
+
+  defp escape([name | rest], at, _inclass) when name in [?t, ?n, ?v, ?f, ?r],
+    do: {{:char, @control[name]}, rest, at + 2}
+
+  defp escape([?x | rest], at, _inclass) do
+    case hexval(rest, 2, 0) do
+      nil -> refuse("\\x without two hex digits", at)
+      {val, rest} -> {{:char, val}, rest, at + 4}
+    end
+  end
+
+  defp escape([?u | rest], at, _inclass) do
+    case hexval(rest, 4, 0) do
+      nil -> refuse("\\u without four hex digits", at)
+      {val, _rest} when ishalf(val) -> refuse("half of a character past the BMP", at)
+      {val, rest} -> {{:char, val}, rest, at + 6}
+    end
+  end
+
+  defp escape([mark | rest], at, _inclass) when mark in @syntax,
+    do: {{:char, mark}, rest, at + 2}
+
+  defp escape([?- | rest], at, true), do: {{:char, ?-}, rest, at + 2}
+  defp escape([?d | rest], at, _inclass), do: {{:class, @digit, false}, rest, at + 2}
+  defp escape([?D | rest], at, _inclass), do: {{:class, @digit, true}, rest, at + 2}
+  defp escape([?w | rest], at, _inclass), do: {{:class, @word, false}, rest, at + 2}
+  defp escape([?W | rest], at, _inclass), do: {{:class, @word, true}, rest, at + 2}
+  defp escape([?s | rest], at, _inclass), do: {{:class, @space, false}, rest, at + 2}
+  defp escape([?S | rest], at, _inclass), do: {{:class, @space, true}, rest, at + 2}
+  defp escape([?b | rest], at, false), do: {{:boundary, false}, rest, at + 2}
+  defp escape([?B | rest], at, false), do: {{:boundary, true}, rest, at + 2}
+  defp escape([?b | rest], at, true), do: {{:char, 0x08}, rest, at + 2}
+
+  # A character past the BMP is named whole: both of its units.
+  defp escape([high, low | _], at, _inclass) when ishigh(high) do
+    char = 0x10000 + (high - 0xD800) * 0x400 + low - 0xDC00
+    refuse("the escape \\" <> <<char::utf8>>, at)
+  end
+
+  defp escape([unit | _], at, _inclass), do: refuse("the escape \\" <> <<unit::utf8>>, at)
+
+  # One member of a class: a unit, or the ranges of a set.
+  defp member([], _at, opened), do: refuse("a class that does not end", opened)
+  defp member([?[ | _], at, _opened), do: refuse("a [ in a class (write \\[)", at)
+
+  defp member([high | _], at, _opened) when ishigh(high),
+    do: refuse("a character past the BMP in a class", at)
+
+  defp member([?\\ | rest], at, _opened) do
+    case escape(rest, at, true) do
+      {{:char, unit}, rest, at} -> {unit, rest, at}
+      {{:class, ranges, false}, rest, at} -> {ranges, rest, at}
+      {{:class, ranges, true}, rest, at} -> {complement(ranges), rest, at}
+    end
+  end
+
+  defp member([unit | rest], at, _opened), do: {unit, rest, at + 1}
+
+  # The second end of a range.
+  defp rangeend([?- | _], at, _opened), do: refuse("a range to an unescaped hyphen", at)
+
+  defp rangeend(src, at, opened) do
+    case member(src, at, opened) do
+      {ranges, _rest, _at} when is_list(ranges) -> refuse("a range to a class escape", at)
+      read -> read
+    end
+  end
+
+  # Whether a hyphen stands here that is not the last member of its class.
+  defp joins([?-, ?] | _]), do: false
+  defp joins([?- | _]), do: true
+  defp joins(_src), do: false
+
+  # The members of a class up to its bracket, as ranges. `read` holds those
+  # read so far, last first.
+  defp members([?] | rest], at, _opened, read), do: {Enum.reverse(read), rest, at + 1}
+
+  # A hyphen stands for itself only as the first member or the last.
+  defp members([?- | rest] = src, at, opened, read) do
+    if [] != read and joins(src) do
+      refuse(
+        "a hyphen in a class that is neither first, last nor between two characters",
+        at
+      )
+    end
+
+    members(rest, at + 1, opened, [{?-, ?-} | read])
+  end
+
+  defp members(src, at, opened, read) do
+    {low, rest, next} = member(src, at, opened)
+
+    cond do
+      joins(rest) and is_list(low) ->
+        refuse("a range from a class escape", at)
+
+      joins(rest) ->
+        {high, rest, past} = rangeend(tl(rest), next + 1, opened)
+        if high < low, do: refuse("a range out of order", at)
+        # What follows a range starts a new member, so a hyphen there would
+        # be a third end.
+        if joins(rest), do: refuse("a hyphen after a range", past)
+        members(rest, past, opened, [{low, high} | read])
+
+      is_list(low) ->
+        members(rest, next, opened, Enum.reverse(low, read))
+
+      true ->
+        members(rest, next, opened, [{low, low} | read])
+    end
+  end
+
+  defp parseclass([?^ | rest], at, opened, false), do: parseclass(rest, at + 1, opened, true)
+
+  defp parseclass([?] | _], _at, opened, _negated),
+    do: refuse("a class with no member, or with ] as its first", opened)
+
+  defp parseclass(src, at, opened, negated) do
+    {ranges, rest, at} = members(src, at, opened, [])
+    {{:class, ranges, negated}, rest, at}
+  end
+
+  # The digits of a bound, read one by one. A fifth is refused unread.
+  defp number(src, at, opened, digits \\ 0, val \\ 0)
+
+  defp number([digit | _], _at, opened, 4, _val) when digit in ?0..?9,
+    do: refuse("a count past #{@maxcount}", opened)
+
+  defp number([digit | rest], at, opened, digits, val) when digit in ?0..?9,
+    do: number(rest, at + 1, opened, digits + 1, val * 10 + digit - ?0)
+
+  defp number(_src, _at, opened, 0, _val), do: refuse(@nocount, opened)
+  defp number(src, at, _opened, _digits, val), do: {val, src, at}
+
+  # A count: {m}, {m,} or {m,n}, digits only. No upper bound is nil.
+  defp parsecount(src, opened) do
+    {low, rest, at} = number(src, opened + 1, opened)
+
+    {high, rest, at} =
+      case rest do
+        [?,, ?} | _] -> {nil, tl(rest), at + 1}
+        [?, | rest] -> number(rest, at + 1, opened)
+        _ -> {low, rest, at}
+      end
+
+    most = high || low
+
+    cond do
+      [] == rest or ?} != hd(rest) -> refuse(@nocount, opened)
+      most < low -> refuse("a count out of order", opened)
+      @maxcount < most -> refuse("a count past #{@maxcount}", opened)
+      true -> {{low, high}, tl(rest), at + 1}
+    end
+  end
+
+  # The bounds of a quantifier, or nil where none stands.
+  defp bounds([?* | rest], at), do: {{0, nil}, rest, at + 1}
+  defp bounds([?+ | rest], at), do: {{1, nil}, rest, at + 1}
+  defp bounds([?? | rest], at), do: {{0, 1}, rest, at + 1}
+  defp bounds([?{ | rest], at), do: parsecount(rest, at)
+  defp bounds(_src, _at), do: nil
+
+  defp parsegroup(_src, _at, opened, @maxdepth),
+    do: refuse("groups nested past #{@maxdepth}", opened)
+
+  defp parsegroup(src, at, opened, depth) do
+    case parsealt(src, at, depth + 1, []) do
+      {inner, [?) | rest], at} -> {{:group, inner}, rest, at + 1}
+      _ -> refuse("a group that does not close", opened)
+    end
+  end
+
+  defp parseatom([?(, ??, ?: | rest], at, depth), do: parsegroup(rest, at + 3, at, depth)
+
+  defp parseatom([?(, ?? | _], at, _depth),
+    do: refuse("a group that opens with (? and is not (?:", at)
+
+  defp parseatom([?( | rest], at, depth), do: parsegroup(rest, at + 1, at, depth)
+  defp parseatom([?[ | rest], at, _depth), do: parseclass(rest, at + 1, at, false)
+  defp parseatom([?\\ | rest], at, _depth), do: escape(rest, at, false)
+
+  defp parseatom([?{ | _], at, _depth), do: refuse("a { with nothing to repeat (write \\{)", at)
+
+  defp parseatom([mark | _], at, _depth) when mark in @quantifier,
+    do: refuse("a quantifier with nothing to repeat", at)
+
+  defp parseatom([mark | _], at, _depth) when mark in [?}, ?]],
+    do: refuse("a #{<<mark>>} that closes nothing (write it with a backslash)", at)
+
+  defp parseatom([?. | rest], at, _depth), do: {{:class, @lineend, true}, rest, at + 1}
+  defp parseatom([?^ | rest], at, _depth), do: {:start, rest, at + 1}
+  defp parseatom([?$ | rest], at, _depth), do: {:end, rest, at + 1}
+
+  # The two units of a character past the BMP, in order. A quantifier here
+  # would repeat the second alone.
+  defp parseatom([high, _low, mark | _], at, _depth) when ishigh(high) and mark in @quantifier,
+    do: refuse("a quantifier on a character past the BMP (group it)", at + 2)
+
+  defp parseatom([high, low | rest], at, _depth) when ishigh(high),
+    do: {{:seq, [{:char, high}, {:char, low}]}, rest, at + 2}
+
+  defp parseatom([unit | rest], at, _depth), do: {{:char, unit}, rest, at + 1}
+
+  defp parseterm(src, at, depth) do
+    {atom, rest, next} = parseatom(src, at, depth)
+
+    case bounds(rest, next) do
+      nil ->
+        {atom, rest, next}
+
+      {{low, high}, rest, past} ->
+        if atom in [:start, :end, {:boundary, false}, {:boundary, true}] do
+          refuse("a quantifier on an assertion", next)
+        end
+
+        case rest do
+          [?? | _] ->
+            refuse("a lazy quantifier (the greedy one matches the same texts)", past)
+
+          [mark | _] when mark in @quantifier ->
+            refuse("a quantifier on a quantifier", past)
+
+          _ ->
+            {{:repeat, atom, low, high}, rest, past}
+        end
+    end
+  end
+
+  defp parseseq([next | _] = src, at, depth, read) when next not in [?|, ?)] do
+    {node, rest, at} = parseterm(src, at, depth)
+    parseseq(rest, at, depth, [node | read])
+  end
+
+  defp parseseq(src, at, _depth, read), do: {{:seq, Enum.reverse(read)}, src, at}
+
+  defp parsealt(src, at, depth, read) do
+    case parseseq(src, at, depth, []) do
+      {branch, [?| | rest], at} -> parsealt(rest, at + 1, depth, [branch | read])
+      {branch, rest, at} -> {{:alt, Enum.reverse([branch | read])}, rest, at}
+    end
+  end
+
+  # Counts multiply through nesting, and the product has a ceiling of its own.
+  defp weigh({:repeat, inner, low, high}, room) do
+    most = high || low
+    if room < most, do: refuse("counts that multiply past #{@maxcount}", 0)
+    weigh(inner, if(0 < most, do: div(room, most), else: room))
+  end
+
+  defp weigh({:group, inner}, room), do: weigh(inner, room)
+
+  defp weigh({kind, nodes}, room) when kind in [:seq, :alt],
+    do: Enum.each(nodes, &weigh(&1, room))
+
+  defp weigh(_node, _room), do: :ok
+
+  # The tree of a source in the subset. Any other source is thrown out.
+  defp parse(source) do
+    src = U.units(source)
+    if [] == src, do: refuse("an empty pattern", 0)
+    {root, rest, at} = parsealt(src, 0, 0, [])
+    if [] != rest, do: refuse("a ) that closes nothing", at)
+    weigh(root, @maxcount)
+    root
+  end
+
+  # Half of a character past the BMP stands in plane 15, in the pattern and
+  # the text alike, so that a character of the engine is one unit.
+  defp moved(unit) when ishalf(unit), do: unit - 0xD800 + 0xF0000
+  defp moved(unit), do: unit
+
+  defp one(unit) when unit in ?0..?9 or unit in ?A..?Z or unit in ?a..?z, do: <<unit>>
+  defp one(unit), do: "\\x{" <> Integer.to_string(moved(unit), 16) <> "}"
+
+  # A range is cut where the halves begin and end.
+  defp span({low, high}) do
+    for {from, to} <- [{0, 0xD7FF}, {0xD800, 0xDFFF}, {0xE000, 0xFFFF}],
+        low <= to and from <= high do
+      first = max(low, from)
+      last = min(high, to)
+      if first == last, do: one(first), else: [one(first), "-", one(last)]
+    end
+  end
+
+  defp count(0, nil), do: "*"
+  defp count(1, nil), do: "+"
+  defp count(0, 1), do: "?"
+  defp count(low, low), do: "{#{low}}"
+  defp count(low, high), do: "{#{low},#{high}}"
+
+  # A tree written out for the engine, so that none of its own readings of an
+  # escape, a class or a brace reaches the answer.
+  defp write({:char, unit}), do: one(unit)
+  defp write({:class, ranges, false}), do: ["[", Enum.map(ranges, &span/1), "]"]
+  defp write({:class, ranges, true}), do: ["[^", Enum.map(ranges, &span/1), "]"]
+  defp write(:start), do: "\\A"
+  defp write(:end), do: "\\z"
+  defp write({:boundary, false}), do: @boundary
+  defp write({:boundary, true}), do: @notboundary
+  defp write({:group, inner}), do: ["(?:", write(inner), ")"]
+  defp write({:seq, nodes}), do: Enum.map(nodes, &write/1)
+  defp write({:alt, branches}), do: branches |> Enum.map(&write/1) |> Enum.intersperse("|")
+  defp write({:repeat, inner, low, high}), do: [write(inner), count(low, high)]
+
+  # One group, so that an alternation at the top stays whole.
+  defp emit(root), do: ["(?:", write(root), ")"]
+
+  # The text as the engine is handed it: one character a unit.
+  defp maptext(text), do: for(unit <- U.units(text), into: <<>>, do: <<moved(unit)::utf8>>)
+
+  defp sentence(what, at, source),
+    do: "pattern outside the subset: #{what} at #{at}: /#{source}/"
+
+  @doc """
+  Nothing when the source is in the subset, otherwise one sentence that says
+  why not. It never raises.
+  """
+  def checkpattern(source) do
+    parse(source)
+    nil
+  catch
+    {:outside, what, at} -> sentence(what, at, source)
+  end
+
+  @doc """
+  Whether the pattern is found anywhere in the text, or a sentence: the
+  gate's for a source outside the subset, or that the engine gives no answer.
+  """
+  def search(source, text) do
+    pattern = emit(parse(source))
+
+    case :re.run(maptext(text), pattern, [:unicode, :report_errors, capture: :none]) do
+      :match -> true
+      :nomatch -> false
+      # It compiles a pattern up to a size of its own, and gives up on a
+      # match that backtracks too often.
+      {:error, _} -> "pattern the engine refuses: /#{source}/"
+    end
+  catch
+    {:outside, what, at} -> sentence(what, at, source)
+  end
+end
+
 defmodule Voxgig.Omni.Runner do
   @moduledoc "The omni test runner."
 
   alias Voxgig.Omni.OmniError
   alias Voxgig.Omni.Json
+  alias Voxgig.Omni.Pattern
   alias Voxgig.Omni.Util, as: U
 
   @doc """
@@ -227,8 +647,41 @@ defmodule Voxgig.Omni.Runner do
   def errmessage(err) when is_exception(err), do: Exception.message(err)
   def errmessage(err), do: to_string(err)
 
+  @doc """
+  Nothing when the source is in the pattern subset, otherwise one sentence
+  that says why not. It never raises.
+  """
+  def checkpattern(source), do: Pattern.checkpattern(source)
+
   @doc "Match one leaf: /regex/ or case-insensitive substring for strings."
   def matchval(check, base) do
+    case matchleaf(check, base) do
+      verdict when is_binary(verdict) -> raise OmniError, message: "omni: " <> verdict
+      verdict -> verdict
+    end
+  end
+
+  # The runner's own use of a want: a pattern that is refused fails the entry.
+  defp found(label, index, entry, check, base) do
+    case matchleaf(check, base) do
+      verdict when is_binary(verdict) -> raise fail(label, index, entry, verdict, nil, nil)
+      verdict -> verdict
+    end
+  end
+
+  # The source of a want that is a pattern: it stands in slashes, with at
+  # least one unit between them and no line end among them.
+  defp sourceof(want) do
+    if 2 < byte_size(want) and String.starts_with?(want, "/") and
+         String.ends_with?(want, "/") and
+         not String.contains?(want, ["\n", "\r", "\u2028", "\u2029"]) do
+      binary_part(want, 1, byte_size(want) - 2)
+    end
+  end
+
+  # Whether the want is found in the value, or one sentence for a pattern
+  # that is refused.
+  defp matchleaf(check, base) do
     want =
       if check == U.undefmark() or check == U.nullmark() do
         nil
@@ -251,102 +704,15 @@ defmodule Voxgig.Omni.Runner do
       U.isstr(want) ->
         basestr = U.stringify(base)
 
-        if 2 < String.length(want) and String.starts_with?(want, "/") and
-             String.ends_with?(want, "/") do
-          pattern = String.slice(want, 1..-2//1)
-
-          # A pattern the engine refuses is refused as it stands: spelled out,
-          # a boundary takes a quantifier that the escape does not.
-          with {:ok, _} <- Regex.compile(pattern),
-               {:ok, regex} <- Regex.compile(asciiclasses(pattern, :out, [])) do
-            Regex.match?(regex, basestr)
-          else
-            {:error, _} -> false
-          end
-        else
-          String.contains?(String.downcase(basestr), String.downcase(want))
+        case sourceof(want) do
+          nil -> String.contains?(String.downcase(basestr), String.downcase(want))
+          source -> Pattern.search(source, basestr)
         end
 
       true ->
         U.deepequal(want, base)
     end
   end
-
-  # The canonical's \w is ASCII, and its \b is where a \w meets none. The
-  # engine's \w and \b take the letters of Latin-1, a byte each; its \d is
-  # ASCII already. A character past ASCII is several bytes, none of them a
-  # word, and \B is nowhere inside it.
-  @word "A-Za-z0-9_"
-  @notword "\\x00-\\x2f\\x3a-\\x40\\x5b-\\x5e\\x60\\x7b-\\xff"
-  @boundary "(?:(?<=[#{@word}])(?![#{@word}])|(?<![#{@word}])(?=[#{@word}]))"
-  @notboundary "(?:(?<=[#{@word}])(?=[#{@word}])|(?<![#{@word}])(?![#{@word}\\x80-\\xbf]))"
-
-  # Spell a pattern's \w and \b, and their opposites, as the canonical reads
-  # them. The state is :out of a class or :in one, or quoted within either.
-  defp asciiclasses(<<>>, _state, text), do: IO.iodata_to_binary(Enum.reverse(text))
-
-  # Between \Q and \E every byte stands for itself.
-  defp asciiclasses(<<"\\E", rest::binary>>, {:quoted, state}, text),
-    do: asciiclasses(rest, state, ["\\E" | text])
-
-  defp asciiclasses(<<byte, rest::binary>>, {:quoted, state}, text),
-    do: asciiclasses(rest, {:quoted, state}, [byte | text])
-
-  defp asciiclasses(<<"\\Q", rest::binary>>, state, text),
-    do: asciiclasses(rest, {:quoted, state}, ["\\Q" | text])
-
-  defp asciiclasses(<<"\\w", rest::binary>>, :out, text),
-    do: asciiclasses(rest, :out, ["[#{@word}]" | text])
-
-  defp asciiclasses(<<"\\W", rest::binary>>, :out, text),
-    do: asciiclasses(rest, :out, ["[^#{@word}]" | text])
-
-  defp asciiclasses(<<"\\b", rest::binary>>, :out, text),
-    do: asciiclasses(rest, :out, [@boundary | text])
-
-  defp asciiclasses(<<"\\B", rest::binary>>, :out, text),
-    do: asciiclasses(rest, :out, [@notboundary | text])
-
-  # In a class, a hyphen after a class escape starts no range from it.
-  defp asciiclasses(<<"\\", name, "-", next, rest::binary>>, :in, text)
-       when name in [?w, ?W] and ?] != next,
-       do: asciiclasses(<<"\\", name, "\\-", next, rest::binary>>, :in, text)
-
-  defp asciiclasses(<<"\\w", rest::binary>>, :in, text),
-    do: asciiclasses(rest, :in, [@word | text])
-
-  defp asciiclasses(<<"\\W", rest::binary>>, :in, text),
-    do: asciiclasses(rest, :in, [@notword | text])
-
-  defp asciiclasses(<<"\\", byte, rest::binary>>, state, text),
-    do: asciiclasses(rest, state, [<<"\\", byte>> | text])
-
-  # A bracket right after the one that opens a class, or after its caret, is
-  # a member.
-  defp asciiclasses(<<"[^]", rest::binary>>, :out, text),
-    do: asciiclasses(rest, :in, ["[^]" | text])
-
-  defp asciiclasses(<<"[]", rest::binary>>, :out, text),
-    do: asciiclasses(rest, :in, ["[]" | text])
-
-  defp asciiclasses(<<"[", rest::binary>>, :out, text),
-    do: asciiclasses(rest, :in, ["[" | text])
-
-  # A class names another, as [:alpha:], with a bracket of its own.
-  defp asciiclasses(<<"[:", rest::binary>>, :in, text) do
-    with [name, more] <- :binary.split(rest, ":]"),
-         true <- Regex.match?(~r/\A\^?[a-z]+\z/, name) do
-      asciiclasses(more, :in, ["[:" <> name <> ":]" | text])
-    else
-      _ -> asciiclasses(<<":", rest::binary>>, :in, ["[" | text])
-    end
-  end
-
-  defp asciiclasses(<<"]", rest::binary>>, :in, text),
-    do: asciiclasses(rest, :out, ["]" | text])
-
-  defp asciiclasses(<<byte, rest::binary>>, state, text),
-    do: asciiclasses(rest, state, [byte | text])
 
   @doc "Convert NULLMARK sentinels back into real nulls."
   def nullmodifier(val) do
@@ -743,7 +1109,7 @@ defmodule Voxgig.Omni.Runner do
       raise fail(label, index, entry, "unexpected error", nil, message)
     end
 
-    if true == entryerr or matchval(entryerr, message) do
+    if true == entryerr or found(label, index, entry, entryerr, message) do
       check = U.get(entry, "match")
 
       if not U.isnone(check) do
@@ -832,7 +1198,7 @@ defmodule Voxgig.Omni.Runner do
             raise fail(label, index, entry, "match failed at #{where}",
                     U.stringify(check), "absent")
 
-          matchval(check, baseval) ->
+          found(label, index, entry, check, baseval) ->
             :ok
 
           true ->

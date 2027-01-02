@@ -117,6 +117,8 @@ fun fibprovider(shift: Double): Provider =
                 "fibseq" -> FIBSEQ
                 "fibrange" -> FIBRANGE
                 "fibinfo" -> FIBINFO
+                "matchval" -> MATCHVAL
+                "checkpattern" -> CHECKPATTERN
                 else -> null
             }
         },

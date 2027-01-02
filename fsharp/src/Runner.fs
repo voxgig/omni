@@ -334,75 +334,62 @@ module Runner =
             List<obj>(items |> Seq.cast<obj> |> Seq.map (fun item -> fixjson item donull))
         | _ -> value
 
-    // What .NET reads another way than the canonical's RegExp, spelled out.
-    let private SETS =
-        Map
-            [ 'd', "0-9"
-              'D', @"\0-\x2f\x3a-\uffff"
-              'w', "0-9A-Z_a-z"
-              'W', @"\0-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\uffff"
-              's', @"\t-\r\x20\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-              'S',
-              @"\0-\x08\x0e-\x1f\x21-\x9f\xa1-\u167f\u1681-\u1fff\u200b-\u2027\u202a-\u202e"
-              + @"\u2030-\u205e\u2060-\u2fff\u3001-\ufefe\uff00-\uffff" ]
+    /// Nothing when a source is in the pattern subset, otherwise one sentence
+    /// that says why not.
+    let checkpattern (source: string) : string option =
+        match Pattern.spell source with
+        | Ok _ -> None
+        | Error refusal -> Some refusal
 
-    let private MARKS =
-        let word = "[" + SETS['w'] + "]"
+    // The source of a want that is a pattern. Any other is a text.
+    let private (|Source|_|) (want: string) : string option =
+        let source = if 2 < want.Length then want[1 .. want.Length - 2] else ""
+        let isslashed = want.StartsWith '/' && want.EndsWith '/'
 
-        Map
-            [ ".", @"[^\n\r\u2028\u2029]"
-              "$", @"\z"
-              "[]", "(?!)"
-              "[^]", @"[\0-\uffff]"
-              @"\b", $"(?:(?<={word})(?!{word})|(?<!{word})(?={word}))"
-              @"\B", $"(?:(?<={word})(?={word})|(?<!{word})(?!{word}))" ]
+        if isslashed && "" <> source && source.IndexOfAny [| '\n'; '\r'; '\u2028'; '\u2029' |] < 0 then
+            Some source
+        else
+            None
 
-    let private spelled (pattern: string) : string =
-        // In a class, a bracket is a member, and so is a hyphen beside a set.
-        let members (found: Match) : string =
-            match found.Groups[2].Value with
-            | "" when "[" = found.Value -> @"\["
-            | "" -> found.Value
-            | name ->
-                let hyphen (group: int) = found.Groups[group].Value.Replace("-", @"\-")
-                hyphen 1 + SETS[name[0]] + hyphen 3
-
-        let token (found: Match) : string =
-            match MARKS.TryFind found.Value, found.Value[0] with
-            | Some spelling, _ -> spelling
-            | _, '[' -> "[" + Regex.Replace(found.Value.Substring 1, @"(-?)\\([dDsSwW])(-?)|\\.|\[", members)
-            | _, '\\' when SETS.ContainsKey found.Value[1] -> "[" + SETS[found.Value[1]] + "]"
-            | _ -> found.Value
-
-        Regex.Replace(pattern, @"(?s)\\.|\[(?:\\.|[^]\\])*\]|[.$]", token)
-
-    /// Match one leaf: /regex/ or case-insensitive substring for strings.
-    let matchval (check: obj) (basis: obj) : bool =
+    // Whether the want is found in the value, or the gate's sentence for a
+    // pattern outside the subset.
+    let private matchleaf (check: obj) (basis: obj) : Result<bool, string> =
         let isnone = not (given basis) || Object.Equals(NULLMARK, basis)
 
         match check with
-        | _ when deepequal check basis -> true
+        | _ when deepequal check basis -> Ok true
         | null
-        | :? Absent -> isnone
-        | :? string as want when UNDEFMARK = want || NULLMARK = want -> isnone
+        | :? Absent -> Ok isnone
+        | :? string as want when UNDEFMARK = want || NULLMARK = want -> Ok isnone
         // The empty string is a substring of everything, and no wildcard.
-        | :? string as want when "" = want -> false
+        | :? string as want when "" = want -> Ok false
         | :? string as want ->
             let text = stringify basis
 
-            if 2 < want.Length && want.StartsWith '/' && want.EndsWith '/' then
-                try
-                    Regex.IsMatch(text, spelled (want.Substring(1, want.Length - 2)))
-                with :? ArgumentException ->
-                    false
-            else
-                text.ToLowerInvariant().Contains(want.ToLowerInvariant())
-        | _ -> false
+            match want with
+            | Source source ->
+                Pattern.spell source
+                |> Result.map (fun pattern -> Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant))
+            | _ -> Ok(text.ToLowerInvariant().Contains(want.ToLowerInvariant()))
+        | _ -> Ok false
+
+    /// Match one leaf: /pattern/ or case-insensitive substring for strings. A
+    /// pattern outside the subset raises.
+    let matchval (check: obj) (basis: obj) : bool =
+        match matchleaf check basis with
+        | Ok verdict -> verdict
+        | Error refusal -> raise (OmniError("omni: " + refusal))
+
+    // The runner's own use of a want: a pattern the gate refuses fails the entry.
+    let private found (flags: Flags) (index: int) (entry: obj) (check: obj) (basis: obj) : bool =
+        match matchleaf check basis with
+        | Ok verdict -> verdict
+        | Error refusal -> raise (fail flags index entry refusal)
 
     /// Check that every leaf of `check` is present, and matches, in `basis`.
     let ``match`` (flags: Flags) (index: int) (entry: obj) (check: obj) (basis: obj) : unit =
         let leaf (want: obj) (path: string list) : unit =
-            let found = getpath basis path
+            let value = getpath basis path
             let at = if List.isEmpty path then "<root>" else pathify path
             let refuse reason expected actual = raise (mismatch flags index entry (reason + at) expected actual)
 
@@ -410,19 +397,19 @@ module Runner =
             // Explicitly absent: satisfied only by a missing key, never by a
             // present null or by the sentinel's own text.
             | :? string as mark when UNDEFMARK = mark ->
-                if not (isabsent found) then
-                    refuse "expected absent at " "absent" (stringify found)
+                if not (isabsent value) then
+                    refuse "expected absent at " "absent" (stringify value)
             | :? string as mark when NULLMARK = mark ->
-                if not (isNull found || Object.Equals(NULLMARK, found)) then
-                    refuse "expected null at " "null" (stringify found)
+                if not (isNull value || Object.Equals(NULLMARK, value)) then
+                    refuse "expected null at " "null" (stringify value)
             | :? string as mark when EXISTSMARK = mark ->
-                if isabsent found then
+                if isabsent value then
                     refuse "expected present at " "present" "absent"
             // A concrete expectation never matches a missing key.
-            | _ when isabsent found -> refuse "match failed at " (stringify want) "absent"
+            | _ when isabsent value -> refuse "match failed at " (stringify want) "absent"
             | _ ->
-                if not (matchval want found) then
-                    refuse "match failed at " (stringify want) (stringify found)
+                if not (found flags index entry want value) then
+                    refuse "match failed at " (stringify want) (stringify value)
 
         // An empty container in the check has no leaves, so it matches
         // whatever is at its path.
@@ -477,7 +464,7 @@ module Runner =
         if not (given want) then
             raise (report flags index entry "unexpected error" None (Some err.Message))
 
-        if not (Object.Equals(true, want) || matchval want err.Message) then
+        if not (Object.Equals(true, want) || found flags index entry want err.Message) then
             raise (mismatch flags index entry "error mismatch" (stringify want) err.Message)
 
         let check = field entry "match"

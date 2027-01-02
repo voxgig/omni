@@ -62,6 +62,20 @@ let FIBSEQ: Subject = fun args -> fibseq args[0]
 let FIBRANGE: Subject = fun args -> fibrange args[0] args[1]
 let FIBINFO: Subject = fun args -> fibinfo args[0]
 
+/// How often a pattern subject was called, so that the suite can tell a skipped
+/// entry of the corpus's `pattern` section.
+let mutable patterncalls = 0
+
+let private MATCHVAL: Subject =
+    fun args ->
+        patterncalls <- patterncalls + 1
+        Runner.matchval args[0] args[1]
+
+let private CHECKPATTERN: Subject =
+    fun args ->
+        patterncalls <- patterncalls + 1
+        box (defaultArg (Runner.checkpattern (string args[0])) "")
+
 /// Returns the literal string "__UNDEF__" as ordinary data, to prove the
 /// sentinel is not satisfied by its own literal.
 let FIBUNDEFLITERAL: Subject = fun args -> amap [ "n", args[0]; "a", UNDEFMARK ]
@@ -92,7 +106,13 @@ let rec fibprovider (shift: double) : Provider =
             | other -> fib other
 
     let subjects =
-        Map [ "fib", shifted; "fibseq", FIBSEQ; "fibrange", FIBRANGE; "fibinfo", FIBINFO ]
+        Map
+            [ "fib", shifted
+              "fibseq", FIBSEQ
+              "fibrange", FIBRANGE
+              "fibinfo", FIBINFO
+              "matchval", MATCHVAL
+              "checkpattern", CHECKPATTERN ]
 
     { Provider.Empty with
         Subject = fun name -> Map.tryFind name subjects
@@ -125,8 +145,7 @@ let fibcodedprovider: Provider =
 
 let fibrunner (spec: obj) : Runner.RunPack = (Runner.makeRunner spec (fibprovider 0.0)).Run "fib"
 
-/// Run `body`, and require an OmniError whose message matches `pattern`.
-let refuses (pattern: string) (body: unit -> unit) : unit =
+let private refused (want: string) (body: unit -> unit) : string =
     let message =
         try
             body ()
@@ -134,7 +153,14 @@ let refuses (pattern: string) (body: unit -> unit) : unit =
         with :? OmniError as err ->
             Some err.Message
 
-    match message with
-    | None -> failwith ("omni: expected OmniError matching: " + pattern)
-    | Some text ->
-        check (Regex.IsMatch(text, pattern, RegexOptions.Singleline)) ("message does not match [" + pattern + "]: " + text)
+    message |> Option.defaultWith (fun () -> failwith ("omni: expected OmniError: " + want))
+
+/// Run `body`, and require an OmniError whose message matches `pattern`.
+let refuses (pattern: string) (body: unit -> unit) : unit =
+    let text = refused pattern body
+    check (Regex.IsMatch(text, pattern, RegexOptions.Singleline)) ("message does not match [" + pattern + "]: " + text)
+
+/// Run `body`, and require an OmniError with this message.
+let refusesWith (message: string) (body: unit -> unit) : unit =
+    let text = refused message body
+    check (message = text) ("message is not [" + message + "]: " + text)

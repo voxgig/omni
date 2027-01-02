@@ -22,7 +22,7 @@ use Exporter 'import';
 our @EXPORT_OK = qw(
   ABSENT NULLMARK UNDEFMARK EXISTSMARK
   clone deepequal getpath isabsent isbool islist ismap isnode isnum
-  jsonstr numstr pathify stringify walk
+  jsonstr numstr pathify stringify units walk
 );
 
 use constant NULLMARK   => '__NULL__';      # Value is JSON null.
@@ -273,6 +273,36 @@ sub quote {
     return $out . '"';
 }
 
+# The UTF-16 units of a text, as a RegExp counts it: a character past the
+# BMP is two, and half of one is a unit like any other.
+sub units {
+    my ($text) = @_;
+    my @out;
+    for my $code ( unpack 'W*', $text ) {
+        if ( $code < 0x10000 ) {
+            push @out, $code;
+        }
+        elsif ( 0x10ffff < $code ) {
+
+            # Perl holds code points Unicode has none for: each is read as U+FFFD.
+            push @out, 0xfffd;
+        }
+        else {
+            my $past = $code - 0x10000;
+            push @out, 0xd800 + ( $past >> 10 ), 0xdc00 + ( $past & 0x3ff );
+        }
+    }
+    return \@out;
+}
+
+# Keys in the order of their UTF-16 units, so one past the BMP comes before
+# one from U+E000 up, as the canonical sorts them.
+sub unitsorted {
+    my @keys  = @_;
+    my %order = map { $_ => pack( 'n*', @{ units($_) } ) } @keys;
+    return sort { $order{$a} cmp $order{$b} } @keys;
+}
+
 # Compact JSON text with map keys sorted, identical in every port.
 # `$seen` holds the ancestors of `$val` only, so a cycle renders as
 # "[Circular]" while a value shared by two siblings renders in full.
@@ -293,7 +323,7 @@ sub jsonstr {
           islist($val)
           ? '[' . join( ',', map { jsonstr( $_, $seen ) } @$val ) . ']'
           : '{'
-          . join( ',', map { quote($_) . ':' . jsonstr( $val->{$_}, $seen ) } sort keys %$val )
+          . join( ',', map { quote($_) . ':' . jsonstr( $val->{$_}, $seen ) } unitsorted( keys %$val ) )
           . '}';
         delete $seen->{$addr};
         return $out;

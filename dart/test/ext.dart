@@ -11,12 +11,45 @@ import 'fib.dart';
 import 'run.dart'
     show FIB, FIBINFO, FIBRANGE, FIBSEQ, ONLY, failcount, passcount, specfile, testcase;
 
+// The pattern pins reach matchval and checkpattern through these subjects,
+// which count their calls so that the suite can tell a skipped entry.
+int patterncalls = 0;
+
+dynamic MATCHVAL(List<dynamic> args) {
+  patterncalls++;
+  return matchval(args[0], args[1]);
+}
+
+dynamic CHECKPATTERN(List<dynamic> args) {
+  patterncalls++;
+  return checkpattern(args[0] as String) ?? '';
+}
+
+int patternentries(dynamic val) {
+  var count = 0;
+  if (val is Map) {
+    if ('matchval' == val['fn'] || 'checkpattern' == val['fn']) {
+      count++;
+    }
+    for (final sub in val.values) {
+      count += patternentries(sub);
+    }
+  } else if (val is List) {
+    for (final sub in val) {
+      count += patternentries(sub);
+    }
+  }
+  return count;
+}
+
 Provider extprovider() {
   final subjects = <String, Subject>{
     'fib': FIB,
     'fibseq': FIBSEQ,
     'fibrange': FIBRANGE,
     'fibinfo': FIBINFO,
+    'matchval': MATCHVAL,
+    'checkpattern': CHECKPATTERN,
   };
 
   return Provider(
@@ -52,6 +85,23 @@ void refuses(void Function() run, String pattern) {
   throw StateError('omni: expected OmniError matching [$pattern]');
 }
 
+// The message of the OmniError that a run raises.
+String refusal(void Function() run) {
+  try {
+    run();
+  } on OmniError catch (err) {
+    return err.message;
+  }
+
+  throw StateError('omni: expected an OmniError');
+}
+
+void same(dynamic want, dynamic got) {
+  if (want != got) {
+    throw StateError('omni: expected $want, got $got');
+  }
+}
+
 Map<String, dynamic> v1(List<String> requires, List<dynamic> set) => {
       'OMNI': {'version': 1, 'requires': requires},
       'fib': {
@@ -73,6 +123,18 @@ void extsuite() {
   testcase('ctxargs', () => R.runset(R.set('ctxargs'), FIBSHIFTED));
   testcase('fn', () => R.runset(R.set('fn'), FIB));
   testcase('wait', () => R.runset(R.set('wait'), FIB));
+
+  testcase('pattern', () {
+    final P = extrunner(specfile('ext.json'), 'pattern');
+    patterncalls = 0;
+    for (final name in (P.spec as Map).keys) {
+      P.runset(P.set('$name'));
+    }
+    final entries = patternentries(loadspec(specfile('ext.json')));
+    if (0 == entries || entries != patterncalls) {
+      throw StateError('omni: $patterncalls of $entries pattern entries ran');
+    }
+  });
 }
 
 void extrunnersuite() {
@@ -251,6 +313,120 @@ void extrunnersuite() {
         r'[\s\S]*fib\[2\]: result mismatch');
     refuses(() => R.runset(R.set('g'), FIB), r'^omni: fib\[0\]: result mismatch');
   });
+
+  testcase('an entry whose want is a pattern outside the subset fails, with the gate\'s sentence', () {
+    final R = extrunner(v1([], [
+      {'in': -3, 'err': '/index+?/'},
+      {'in': 5, 'out': 5, 'match': {'out': '/5{,2}/'}},
+      {'in': 6, 'out': 8},
+    ]));
+    final lazy =
+        'fib[0]: ${OUTSIDE}a lazy quantifier (the greedy one matches the same texts) at 6: /index+?/\n';
+    final count = 'fib[1]: ${OUTSIDE}a { that opens no count (write \\{) at 1: /5{,2}/\n';
+    final all = refusal(() => R.runsetflags(R.set('g'), const Flags(all: true), FIB));
+    same(true, all.startsWith('omni: fib: 2 of 3 entries failed\n'));
+    same(true, all.contains(lazy));
+    same(true, all.contains(count));
+    same(true, refusal(() => R.runset(R.set('g'), FIB)).startsWith('omni: $lazy'));
+  });
+}
+
+const String OUTSIDE = 'pattern outside the subset: ';
+
+void patternsuite() {
+  const lazy = '${OUTSIDE}a lazy quantifier (the greedy one matches the same texts) at 2: /a+?/';
+  final high = String.fromCharCode(0xd83d);
+  final low = String.fromCharCode(0xde00);
+
+  testcase('matchval raises on a pattern outside the subset', () {
+    same('omni: $lazy', refusal(() => matchval('/a+?/', 'aa')));
+    same('omni: ${OUTSIDE}a { that opens no count (write \\{) at 1: /a{,3}/',
+        refusal(() => matchval('/a{,3}/', 'a{,3}')));
+  });
+
+  testcase('equality and the form of a want come before the gate', () {
+    same(true, matchval('/a+?/', '/a+?/'));
+    same(true, matchval('a+?', 'xA+?x'));
+    same(true, matchval('/a\n+?/', 'x/A\n+?/x'));
+    same(true, matchval('/a\r+?/', 'x/A\r+?/x'));
+    same(true, matchval('/a\u2028+?/', 'x/A\u2028+?/x'));
+    same(true, matchval('/a\u2029+?/', 'x/A\u2029+?/x'));
+    same(true, matchval('//', 'a//b'));
+  });
+
+  testcase('checkpattern answers with nothing or one sentence', () {
+    same(null, checkpattern('a+'));
+    same(lazy, checkpattern('a+?'));
+    same('${OUTSIDE}an empty pattern at 0: //', checkpattern(''));
+  });
+
+  testcase('half of a character past the BMP is outside, wherever it stands', () {
+    const half = '${OUTSIDE}half of a character past the BMP at ';
+    same('${half}0: /$high/', checkpattern(high));
+    same('${half}1: /a$low/', checkpattern('a$low'));
+    same('${half}0: /$low$high/', checkpattern('$low$high'));
+    same('${half}1: /\\$high/', checkpattern('\\$high'));
+    same(null, checkpattern('(?:$high$low)+'));
+  });
+
+  testcase('half of a character past the BMP in a text is a unit like any other', () {
+    final rows = <List<dynamic>>[
+      [r'/^.$/', high, true], [r'/^.$/', low, true], [r'/^..$/', '$high$low', true],
+      [r'/^.$/', '$high$low', false], [r'/^..$/', '$low$high', true], [r'/^[^a]$/', high, true],
+      [r'/^\W$/', low, true], [r'/^\w$/', low, false], [r'/^\S$/', high, true],
+      ['/a.b/', 'a${high}b', true], [r'/^a.b$/', 'a$high${low}b', false], [r'/\bx/', '${high}x', true],
+      [r'/^\D\D$/', '$low$low', true], ['x', '${high}X$low', true], [high, high, true],
+      [high, 'a${high}b', true],
+    ];
+    for (final row in rows) {
+      if (row[2] != matchval(row[0], row[1])) {
+        throw StateError('omni: ${row[0]} on ${(row[1] as String).codeUnits}');
+      }
+    }
+    same('omni: ${OUTSIDE}half of a character past the BMP at 0: /$high/',
+        refusal(() => matchval('/$high/', 'a$high')));
+  });
+
+  testcase('a count and a nesting are held at their bounds, whatever the digits', () {
+    for (final source in [
+      'a{0999}', 'a{1000}', 'a{0,1000}', 'a{1000,}', '((a{10}){10}){10}', '(a{0}){1000}', '(a{1000}){0}',
+      '(a?){1000}', '(a{1000})*', r'\xff', r'\uffff', r'\u0000', r'[\x00-\uffff]', r'\ud7ff\ue000',
+    ]) {
+      same(null, checkpattern(source));
+    }
+    for (final source in [
+      'a{1001}', 'a{01000}', 'a{1000,1001}', 'a{4294967297}', 'a{18446744073709551617}',
+      'a{99999999999999999999}',
+    ]) {
+      same('${OUTSIDE}a count past 1000 at 1: /$source/', checkpattern(source));
+    }
+    for (final source in ['((a{10}){10}){11}', '(a{2}){501}']) {
+      same('${OUTSIDE}counts that multiply past 1000 at 0: /$source/', checkpattern(source));
+    }
+
+    String nest(String open, int depth) => '${open * depth}a${')' * depth}';
+    same(null, checkpattern(nest('(', 50)));
+    same(null, checkpattern(nest('(?:', 50)));
+    same('${OUTSIDE}groups nested past 50 at 50: /${nest('(', 51)}/', checkpattern(nest('(', 51)));
+
+    final long = 'a' * 70000;
+    same(null, checkpattern('${long}b'));
+    same('${OUTSIDE}a lazy quantifier (the greedy one matches the same texts) at 70001: /$long+?/',
+        checkpattern('$long+?'));
+
+    final text = 'a${'x' * 1000}b';
+    same(true, matchval(r'/^a[^b]{1000}b$/', text));
+    same(false, matchval(r'/^a[^b]{999}b$/', text));
+    same(true, matchval(r'/^(?:ax*)+b$/', text));
+  });
+
+  testcase('jsonstr writes the keys of a map in the order of their code units', () {
+    final map = <String, dynamic>{};
+    for (final key in ['b', 'a', '\uffee', '$high$low', '10', '9', '\u00e9', 'e\u0301', 'Z']) {
+      map[key] = 1;
+    }
+    same('{"10":1,"9":1,"Z":1,"a":1,"b":1,"e\u0301":1,"\u00e9":1,"$high$low":1,"\uffee":1}', jsonstr(map));
+  });
 }
 
 void main(List<String> args) {
@@ -260,6 +436,7 @@ void main(List<String> args) {
 
   extsuite();
   extrunnersuite();
+  patternsuite();
 
   print('\n$passcount passed, $failcount failed');
 

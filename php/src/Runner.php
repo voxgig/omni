@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace Voxgig\Omni;
 
 require_once __DIR__ . '/Util.php';
+require_once __DIR__ . '/Pattern.php';
 
 /**
  * A test failure (or a malformed spec). Distinct from errors thrown by the
@@ -483,7 +484,7 @@ final class Runner
         $entryerr = $entry['err'] ?? null;
 
         if (null !== $entryerr) {
-            if (true === $entryerr || self::matchval($entryerr, self::errmessage($err))) {
+            if (true === $entryerr || self::found($flags, $index, $entry, $entryerr, self::errmessage($err))) {
                 if (null !== ($entry['match'] ?? null)) {
                     self::match($flags, $index, $entry, $entry['match'], [
                         'in' => $entry['in'] ?? null,
@@ -568,7 +569,7 @@ final class Runner
                     throw self::fail($flags, $index, $entry, 'match failed at ' . $at($path), Util::stringify($val), 'absent');
                 }
 
-                if (!self::matchval($val, $baseval)) {
+                if (!self::found($flags, $index, $entry, $val, $baseval)) {
                     throw self::fail($flags, $index, $entry, 'match failed at ' . $at($path), Util::stringify($val), Util::stringify($baseval));
                 }
             }
@@ -577,8 +578,57 @@ final class Runner
         });
     }
 
+    /**
+     * Nothing when the source is in the pattern subset, otherwise one
+     * sentence that says why not. It never throws.
+     */
+    public static function checkpattern(string $source): ?string
+    {
+        return Pattern::checkpattern($source);
+    }
+
     /** Match one leaf: /regex/ or case-insensitive substring for strings. */
     public static function matchval($check, $base): bool
+    {
+        $verdict = self::matchleaf($check, $base);
+        if (is_string($verdict)) {
+            throw new OmniError('omni: ' . $verdict);
+        }
+        return $verdict;
+    }
+
+    /** The runner's own use of a want: a pattern that is refused fails the entry. */
+    private static function found(array $flags, int $index, array $entry, $check, $base): bool
+    {
+        $verdict = self::matchleaf($check, $base);
+        if (is_string($verdict)) {
+            throw self::fail($flags, $index, $entry, $verdict);
+        }
+        return $verdict;
+    }
+
+    /**
+     * The source of a want that is a pattern: it stands in slashes, with at
+     * least one unit between them and no line end among them.
+     */
+    private static function sourceof(string $want): ?string
+    {
+        if (strlen($want) < 3 || '/' !== $want[0] || '/' !== $want[-1]) {
+            return null;
+        }
+        foreach (["\n", "\r", "\u{2028}", "\u{2029}"] as $lineend) {
+            if (str_contains($want, $lineend)) {
+                return null;
+            }
+        }
+        return substr($want, 1, -1);
+    }
+
+    /**
+     * Whether the want is found in the value, or one sentence for a pattern
+     * that is refused.
+     */
+    private static function matchleaf($check, $base): bool|string
     {
         if (Util::deepequal($check, $base)) {
             return true;
@@ -603,22 +653,9 @@ final class Runner
 
             $basestr = Util::stringify($base);
 
-            if (1 === preg_match('#^/(.+)/$#s', $want, $rem)) {
-                $pattern = '#' . str_replace('#', '\\#', $rem[1]) . '#';
-
-                // PCRE builds its classes from a locale the program adopted.
-                // PHP starts in C or C.UTF-8, where no byte past ASCII has one.
-                $ctype = setlocale(LC_CTYPE, '0');
-                if (false === $ctype || 'C' === $ctype || 'C.UTF-8' === $ctype) {
-                    return 1 === preg_match($pattern, $basestr);
-                }
-
-                setlocale(LC_CTYPE, 'C');
-                try {
-                    return 1 === preg_match($pattern, $basestr);
-                } finally {
-                    setlocale(LC_CTYPE, $ctype);
-                }
+            $source = self::sourceof($want);
+            if (null !== $source) {
+                return Pattern::search($source, $basestr);
             }
 
             return false !== stripos($basestr, $want);

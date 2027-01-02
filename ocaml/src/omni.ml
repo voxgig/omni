@@ -146,6 +146,20 @@ let quote value =
   Buffer.add_char buf '"';
   Buffer.contents buf
 
+(* EE and EF lead U+E000 to U+FFFF, which UTF-16 puts after every character
+   past the BMP. Every other byte of UTF-8 orders as its units do. *)
+let unitrank byte = if byte = 0xEE || byte = 0xEF then byte + 0x100 else byte
+
+(* Order two strings by UTF-16 unit, as JavaScript does, reading their bytes. *)
+let unitcompare a b =
+  let alen = String.length a and blen = String.length b in
+  let rec scan at =
+    if alen <= at || blen <= at then compare alen blen
+    else if a.[at] <> b.[at] then compare (unitrank (Char.code a.[at])) (unitrank (Char.code b.[at]))
+    else scan (at + 1)
+  in
+  scan 0
+
 (* Compact JSON text with map keys sorted, identical in every port.
 
    A recursive value definition can build a cyclic [json], so [seen] holds
@@ -162,7 +176,7 @@ let jsonstr value =
     | (JList _ | JMap _) when List.memq value seen -> quote "[Circular]"
     | JList entries -> "[" ^ String.concat "," (List.map (render (value :: seen)) entries) ^ "]"
     | JMap entries ->
-      let sorted = List.sort (fun (a, _) (b, _) -> compare a b) entries in
+      let sorted = List.sort (fun (a, _) (b, _) -> unitcompare a b) entries in
       "{"
       ^ String.concat "," (List.map (fun (key, e) -> quote key ^ ":" ^ render (value :: seen) e) sorted)
       ^ "}"
@@ -437,282 +451,589 @@ let rec deepequal a b =
          x
   | _ -> false
 
-(* ---- regex engine --------------------------------------------------- *)
+(* ---- the pattern subset --------------------------------------------- *)
 
-(* Omni specs match error messages with `/pattern/` expectations, so every
-   port needs a regex. OCaml's Str has a different dialect, so omni carries
-   this engine, a direct port of the Rust one (rust/src/regex.rs). *)
+(* A `/pattern/` want is held to one subset of regular expressions: a gate
+   says whether a source is inside it, and a step engine finds a source in a
+   text. Both read UTF-16 units, as a RegExp with no flag does. DOCS.md
+   gives the grammar. *)
 
-type reitem =
-  | IChar of char
-  | IRange of char * char
-  | IDigit of bool
-  | IWord of bool
-  | ISpace of bool
+let maxcount = 1000
+let maxdepth = 50
 
-type renode =
-  | RChar of char
-  | RAny
-  | RClass of reitem list * bool
-  | RStart
-  | REnd
-  | RSeq of renode list
-  | RAlt of renode list
-  | RRepeat of renode * int * int option * bool
+(* The UTF-16 units of a text held as bytes. An ill-formed run is one
+   U+FFFD, and the byte that ended it is read again. *)
+let units text =
+  let size = String.length text in
+  let out = Array.make size 0 in
+  let count = ref 0 in
+  let at = ref 0 in
+  while !at < size do
+    let lead = Char.code text.[!at] in
+    incr at;
+    if lead < 0x80 then begin
+      out.(!count) <- lead;
+      incr count
+    end
+    else begin
+      let more, low, high, start =
+        if 0xC2 <= lead && lead <= 0xDF then (1, 0x80, 0xBF, lead land 0x1F)
+        else if 0xE0 <= lead && lead <= 0xEF then
+          (2, (if lead = 0xE0 then 0xA0 else 0x80), (if lead = 0xED then 0x9F else 0xBF), lead land 0x0F)
+        else if 0xF0 <= lead && lead <= 0xF4 then
+          (3, (if lead = 0xF0 then 0x90 else 0x80), (if lead = 0xF4 then 0x8F else 0xBF), lead land 0x07)
+        else (0, 0x80, 0xBF, 0xFFFD)
+      in
+      let point = ref start in
+      let low = ref low in
+      let high = ref high in
+      let left = ref more in
+      while !left > 0 do
+        let next = if !at < size then Char.code text.[!at] else -1 in
+        if next < !low || !high < next then begin
+          point := 0xFFFD;
+          left := 0
+        end
+        else begin
+          point := (!point lsl 6) lor (next land 0x3F);
+          low := 0x80;
+          high := 0xBF;
+          incr at;
+          decr left
+        end
+      done;
+      if !point < 0x10000 then begin
+        out.(!count) <- !point;
+        incr count
+      end
+      else begin
+        out.(!count) <- 0xD800 + ((!point - 0x10000) lsr 10);
+        out.(!count + 1) <- 0xDC00 + ((!point - 0x10000) land 0x3FF);
+        count := !count + 2
+      end
+    end
+  done;
+  Array.sub out 0 !count
 
-exception Regex_error of string
+(* A set of units is a flat array of ranges: lo, hi, lo, hi. *)
+let digitset = [| 0x30; 0x39 |]
+let wordset = [| 0x30; 0x39; 0x41; 0x5A; 0x5F; 0x5F; 0x61; 0x7A |]
 
-let regex_parse pattern =
-  let len = String.length pattern in
+let spaceset =
+  [| 0x09; 0x0D; 0x20; 0x20; 0xA0; 0xA0; 0x1680; 0x1680; 0x2000; 0x200A; 0x2028; 0x2029; 0x202F;
+     0x202F; 0x205F; 0x205F; 0x3000; 0x3000; 0xFEFF; 0xFEFF |]
+
+let lineends = [| 0x0A; 0x0A; 0x0D; 0x0D; 0x2028; 0x2029 |]
+
+let inranges ranges unit =
+  let count = Array.length ranges in
+  let rec scan at = at < count && ((ranges.(at) <= unit && unit <= ranges.(at + 1)) || scan (at + 2)) in
+  scan 0
+
+let complement ranges =
+  let out = ref [] in
+  let from = ref 0 in
+  for index = 0 to (Array.length ranges / 2) - 1 do
+    let lo = ranges.(2 * index) and hi = ranges.((2 * index) + 1) in
+    if !from < lo then out := (lo - 1) :: !from :: !out;
+    from := hi + 1
+  done;
+  if !from <= 0xFFFF then out := 0xFFFF :: !from :: !out;
+  Array.of_list (List.rev !out)
+
+(* The ranges a set escape names; `name` is the unit of its letter. *)
+let setranges name =
+  let lower = name lor 0x20 in
+  let set =
+    if lower = Char.code 'd' then digitset else if lower = Char.code 'w' then wordset else spaceset
+  in
+  if name = lower then set else complement set
+
+let isunitof chars unit = 0 <= unit && unit < 0x80 && String.contains chars (Char.chr unit)
+let ishigh unit = 0xD800 <= unit && unit <= 0xDBFF
+
+(* What a backslash may stand before to mean the character itself. *)
+let syntaxchars = "^$\\.*+?()[]{}|/"
+
+type patnode =
+  | PChar of int
+  | PClass of int array * bool
+  | PStart
+  | PEnd
+  | PBoundary of bool
+  | PGroup of patnode
+  | PSeq of patnode list
+  | PAlt of patnode list
+  | PRepeat of patnode * int * int option
+
+(* What is outside the subset, and the index of the unit it is at. *)
+exception Refused of string * int
+
+(* Counts multiply through nesting, and the product has a ceiling of its own. *)
+let rec weigh node room =
+  match node with
+  | PRepeat (inner, min, max) ->
+    let most = match max with Some value -> value | None -> min in
+    if most > room then raise (Refused ("counts that multiply past " ^ string_of_int maxcount, 0));
+    weigh inner (if 0 < most then room / most else room)
+  | PGroup inner -> weigh inner room
+  | PSeq nodes | PAlt nodes -> List.iter (fun kid -> weigh kid room) nodes
+  | PChar _ | PClass _ | PStart | PEnd | PBoundary _ -> ()
+
+(* The tree of a source given as units, or Refused. *)
+let readunits src =
+  let size = Array.length src in
   let pos = ref 0 in
+  let depth = ref 0 in
 
-  let escapenode escape =
-    match escape with
-    | 'd' -> RClass ([ IDigit false ], false)
-    | 'D' -> RClass ([ IDigit false ], true)
-    | 'w' -> RClass ([ IWord false ], false)
-    | 'W' -> RClass ([ IWord false ], true)
-    | 's' -> RClass ([ ISpace false ], false)
-    | 'S' -> RClass ([ ISpace false ], true)
-    | 'n' -> RChar '\n'
-    | 'r' -> RChar '\r'
-    | 't' -> RChar '\t'
-    | other -> RChar other
+  let refuse what at = raise (Refused (what, at)) in
+  let unit at = if at < size then src.(at) else -1 in
+  let is ch = unit !pos = Char.code ch in
+  let isnext ch = unit (!pos + 1) = Char.code ch in
+
+  (* The character at `at` as a sentence names it: both halves of one past the BMP. *)
+  let named at =
+    let point =
+      if ishigh src.(at) then 0x10000 + ((src.(at) - 0xD800) lsl 10) + (src.(at + 1) - 0xDC00)
+      else src.(at)
+    in
+    let buf = Buffer.create 4 in
+    Buffer.add_utf_8_uchar buf (Uchar.of_int point);
+    Buffer.contents buf
+  in
+
+  (* The value of `count` hex digits at `at`, or -1. *)
+  let hexval at count =
+    let rec read step value =
+      if step = count then value
+      else
+        let digit = unit (at + step) in
+        let digit =
+          if 0x30 <= digit && digit <= 0x39 then digit - 0x30
+          else if 0x41 <= digit && digit <= 0x46 then digit - 0x37
+          else if 0x61 <= digit && digit <= 0x66 then digit - 0x57
+          else -1
+        in
+        if digit < 0 then -1 else read (step + 1) ((value * 16) + digit)
+    in
+    read 0 0
+  in
+
+  (* One escaped character: its unit, or -1 when the escape names a set or an assertion. *)
+  let escapedchar inclass =
+    let at = !pos - 1 in
+    if !pos >= size then refuse "a backslash at the end" at;
+    let name = src.(!pos) in
+    if isunitof "tnvfr" name then begin
+      incr pos;
+      match Char.chr name with 't' -> 0x09 | 'n' -> 0x0A | 'v' -> 0x0B | 'f' -> 0x0C | _ -> 0x0D
+    end
+    else if is 'x' then begin
+      let value = hexval (!pos + 1) 2 in
+      if value < 0 then refuse "\\x without two hex digits" at;
+      pos := !pos + 3;
+      value
+    end
+    else if is 'u' then begin
+      let value = hexval (!pos + 1) 4 in
+      if value < 0 then refuse "\\u without four hex digits" at;
+      if 0xD800 <= value && value <= 0xDFFF then refuse "half of a character past the BMP" at;
+      pos := !pos + 5;
+      value
+    end
+    else if isunitof syntaxchars name || (inclass && is '-') then begin
+      incr pos;
+      name
+    end
+    else if isunitof "dDwWsS" name then -1
+    else if (not inclass) && (is 'b' || is 'B') then -1
+    else if inclass && is 'b' then begin
+      incr pos;
+      0x08
+    end
+    else refuse ("the escape \\" ^ named !pos) at
   in
 
   let parseclass () =
+    let opened = !pos in
     incr pos;
-    let negated = !pos < len && pattern.[!pos] = '^' in
+    let negated = is '^' in
     if negated then incr pos;
-    let items = ref [] in
+    if is ']' then refuse "a class with no member, or with ] as its first" opened;
+    let ranges = ref [] in
+    let add lo hi = ranges := hi :: lo :: !ranges in
+
+    (* One member: a unit, or -1 and the ranges of a set. *)
+    let member () =
+      let at = !pos in
+      if at >= size then refuse "a class that does not end" opened;
+      if is '[' then refuse "a [ in a class (write \\[)" at;
+      if ishigh src.(at) then refuse "a character past the BMP in a class" at;
+      incr pos;
+      if src.(at) <> Char.code '\\' then (src.(at), [||])
+      else
+        let escaped = escapedchar true in
+        if 0 <= escaped then (escaped, [||])
+        else begin
+          incr pos;
+          (-1, setranges src.(!pos - 1))
+        end
+    in
+
     let first = ref true in
-    let result = ref None in
-    while !result = None do
-      if !pos >= len then raise (Regex_error "omni: unterminated regex class");
-      let ch = pattern.[!pos] in
-      if ch = ']' && not !first then begin
+    while not (is ']') do
+      if !pos >= size then refuse "a class that does not end" opened;
+      if is '-' then begin
+        (* A hyphen stands for itself only as the first member or the last. *)
+        if (not !first) && not (isnext ']') then
+          refuse "a hyphen in a class that is neither first, last nor between two characters" !pos;
         incr pos;
-        result := Some (RClass (!items, negated))
+        add 0x2D 0x2D;
+        first := false
       end
       else begin
         first := false;
-        if ch = '\\' && !pos + 1 < len then begin
-          let escape = pattern.[!pos + 1] in
-          pos := !pos + 2;
-          items :=
-            !items
-            @ [ (match escape with
-                | 'd' -> IDigit false
-                | 'w' -> IWord false
-                | 's' -> ISpace false
-                | 'n' -> IChar '\n'
-                | 'r' -> IChar '\r'
-                | 't' -> IChar '\t'
-                | other -> IChar other) ]
-        end
-        else begin
+        let at = !pos in
+        let from, set = member () in
+        if is '-' && not (isnext ']') then begin
+          if from < 0 then refuse "a range from a class escape" at;
           incr pos;
-          if !pos + 1 < len && pattern.[!pos] = '-' && pattern.[!pos + 1] <> ']' then begin
-            items := !items @ [ IRange (ch, pattern.[!pos + 1]) ];
-            pos := !pos + 2
-          end
-          else items := !items @ [ IChar ch ]
+          if !pos >= size then refuse "a class that does not end" opened;
+          if is '-' then refuse "a range to an unescaped hyphen" !pos;
+          let toat = !pos in
+          let upto, _ = member () in
+          if upto < 0 then refuse "a range to a class escape" toat;
+          if upto < from then refuse "a range out of order" at;
+          add from upto;
+          (* The next character starts a new member, so a hyphen there would be a third end. *)
+          if is '-' && not (isnext ']') then refuse "a hyphen after a range" !pos
         end
+        else if 0 <= from then add from from
+        else Array.iteri (fun index lo -> if index land 1 = 0 then add lo set.(index + 1)) set
       end
     done;
-    match !result with Some node -> node | None -> raise (Regex_error "omni: bad regex class")
+    incr pos;
+    PClass (Array.of_list (List.rev !ranges), negated)
   in
 
+  (* pos is at '{'. A count is {m}, {m,} or {m,n}, digits only. *)
   let parsecount () =
-    let start = !pos in
-    incr pos;
-    let digits = Buffer.create 4 in
-    while !pos < len && pattern.[!pos] >= '0' && pattern.[!pos] <= '9' do
-      Buffer.add_char digits pattern.[!pos];
-      incr pos
-    done;
-    if Buffer.length digits = 0 then begin
-      pos := start;
-      None
-    end
-    else begin
-      (* A count too large for an int degrades to a literal `{`, rather
-         than leaking a Failure out of the parser. *)
-      match int_of_string_opt (Buffer.contents digits) with
-      | None ->
-        pos := start;
-        None
-      | Some min ->
-        if !pos < len && pattern.[!pos] = '}' then begin
-          incr pos;
-          Some (min, Some min)
-        end
-        else if !pos < len && pattern.[!pos] = ',' then begin
-          incr pos;
-          let maxdigits = Buffer.create 4 in
-          while !pos < len && pattern.[!pos] >= '0' && pattern.[!pos] <= '9' do
-            Buffer.add_char maxdigits pattern.[!pos];
-            incr pos
-          done;
-          if !pos < len && pattern.[!pos] = '}' then begin
-            incr pos;
-            if Buffer.length maxdigits = 0 then Some (min, None)
-            else
-              match int_of_string_opt (Buffer.contents maxdigits) with
-              | Some maxval -> Some (min, Some maxval)
-              | None ->
-                pos := start;
-                None
-          end
-          else begin
-            pos := start;
-            None
-          end
-        end
-        else begin
-          pos := start;
-          None
-        end
-    end
+    let at = !pos in
+    let scan = ref (!pos + 1) in
+    let past = "a count past " ^ string_of_int maxcount in
+    let nocount = "a { that opens no count (write \\{)" in
+
+    (* No more than four digits are read, so the value fits any int. *)
+    let number () =
+      let start = !scan in
+      let value = ref 0 in
+      while 0x30 <= unit !scan && unit !scan <= 0x39 do
+        if 4 <= !scan - start then refuse past at;
+        value := (!value * 10) + (unit !scan - 0x30);
+        incr scan
+      done;
+      if start = !scan then -1 else !value
+    in
+
+    let min = number () in
+    if min < 0 then refuse nocount at;
+    let max =
+      if unit !scan <> Char.code ',' then Some min
+      else begin
+        incr scan;
+        if unit !scan = Char.code '}' then None
+        else
+          let value = number () in
+          if value < 0 then refuse nocount at;
+          Some value
+      end
+    in
+    if unit !scan <> Char.code '}' then refuse nocount at;
+    let most = match max with Some value -> value | None -> min in
+    if most < min then refuse "a count out of order" at;
+    if maxcount < min || maxcount < most then refuse past at;
+    pos := !scan + 1;
+    (min, max)
   in
 
   let rec parsealt () =
-    let branches = ref [ parseseq () ] in
-    while !pos < len && pattern.[!pos] = '|' do
+    let first = parseseq () in
+    let rest = ref [] in
+    while is '|' do
       incr pos;
-      branches := !branches @ [ parseseq () ]
+      rest := parseseq () :: !rest
     done;
-    match !branches with [ single ] -> single | many -> RAlt many
+    match !rest with [] -> first | rest -> PAlt (first :: List.rev rest)
   and parseseq () =
     let nodes = ref [] in
-    while !pos < len && pattern.[!pos] <> '|' && pattern.[!pos] <> ')' do
-      let atom = parseatom () in
-      nodes := !nodes @ [ parserepeat atom ]
+    while !pos < size && (not (is '|')) && not (is ')') do
+      nodes := parseterm () :: !nodes
     done;
-    RSeq !nodes
-  and parserepeat atom =
-    if !pos >= len then atom
-    else
-      let bounds =
-        match pattern.[!pos] with
-        | '*' ->
-          incr pos;
-          Some (0, None)
-        | '+' ->
-          incr pos;
-          Some (1, None)
-        | '?' ->
-          incr pos;
-          Some (0, Some 1)
-        | '{' -> parsecount ()
-        | _ -> None
-      in
-      match bounds with
-      | None -> atom
-      | Some (min, max) ->
-        let greedy = not (!pos < len && pattern.[!pos] = '?') in
-        if not greedy then incr pos;
-        RRepeat (atom, min, max, greedy)
+    PSeq (List.rev !nodes)
+  and parseterm () =
+    let atom = parseatom () in
+    let at = !pos in
+    let bounds =
+      if is '*' then begin
+        incr pos;
+        Some (0, None)
+      end
+      else if is '+' then begin
+        incr pos;
+        Some (1, None)
+      end
+      else if is '?' then begin
+        incr pos;
+        Some (0, Some 1)
+      end
+      else if is '{' then Some (parsecount ())
+      else None
+    in
+    match bounds with
+    | None -> atom
+    | Some (min, max) ->
+      (match atom with
+      | PStart | PEnd | PBoundary _ -> refuse "a quantifier on an assertion" at
+      | _ -> ());
+      if is '?' then refuse "a lazy quantifier (the greedy one matches the same texts)" !pos;
+      if is '*' || is '+' || is '{' then refuse "a quantifier on a quantifier" !pos;
+      PRepeat (atom, min, max)
   and parseatom () =
-    let ch = pattern.[!pos] in
-    if ch = '(' then begin
+    let at = !pos in
+    if is '(' then begin
       incr pos;
-      if !pos + 1 < len && pattern.[!pos] = '?' && pattern.[!pos + 1] = ':' then pos := !pos + 2;
+      if is '?' then begin
+        if not (isnext ':') then refuse "a group that opens with (? and is not (?:" at;
+        pos := !pos + 2
+      end;
+      incr depth;
+      if maxdepth < !depth then refuse ("groups nested past " ^ string_of_int maxdepth) at;
       let inner = parsealt () in
-      if !pos >= len || pattern.[!pos] <> ')' then raise (Regex_error "omni: unbalanced regex group");
+      decr depth;
+      if not (is ')') then refuse "a group that does not close" at;
       incr pos;
-      inner
+      PGroup inner
     end
-    else if ch = '[' then parseclass ()
-    else if ch = '.' then begin
+    else if is '[' then parseclass ()
+    else if is '.' then begin
       incr pos;
-      RAny
+      PClass (lineends, true)
     end
-    else if ch = '^' then begin
+    else if is '^' then begin
       incr pos;
-      RStart
+      PStart
     end
-    else if ch = '$' then begin
+    else if is '$' then begin
       incr pos;
-      REnd
+      PEnd
     end
-    else if ch = '\\' then begin
+    else if is '\\' then begin
       incr pos;
-      if !pos >= len then raise (Regex_error "omni: trailing backslash in regex");
-      let escape = pattern.[!pos] in
-      incr pos;
-      escapenode escape
+      let escaped = escapedchar false in
+      if 0 <= escaped then PChar escaped
+      else begin
+        let name = src.(!pos) in
+        incr pos;
+        if name = Char.code 'b' || name = Char.code 'B' then PBoundary (name = Char.code 'B')
+        else PClass (setranges (name lor 0x20), name <> (name lor 0x20))
+      end
     end
+    else if is '*' || is '+' || is '?' then refuse "a quantifier with nothing to repeat" at
+    else if is '{' then refuse "a { with nothing to repeat (write \\{)" at
+    else if is '}' || is ']' then
+      refuse ("a " ^ named at ^ " that closes nothing (write it with a backslash)") at
     else begin
       incr pos;
-      RChar ch
+      if ishigh src.(at) then begin
+        (* Its two units, in order. A quantifier here would repeat the second alone. *)
+        incr pos;
+        if is '*' || is '+' || is '?' || is '{' then
+          refuse "a quantifier on a character past the BMP (group it)" !pos;
+        PSeq [ PChar src.(at); PChar src.(at + 1) ]
+      end
+      else PChar src.(at)
     end
   in
 
+  if size = 0 then refuse "an empty pattern" 0;
   let root = parsealt () in
-  if !pos < len then raise (Regex_error ("omni: bad regex: " ^ pattern));
+  if !pos < size then refuse "a ) that closes nothing" !pos;
+  weigh root maxcount;
   root
 
-let isword ch =
-  (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch = '_'
+(* The tree of a source, or the sentence that says why it is outside the subset. *)
+let readpattern source =
+  match readunits (units source) with
+  | root -> Ok root
+  | exception Refused (what, at) ->
+    Error (Printf.sprintf "pattern outside the subset: %s at %d: /%s/" what at source)
 
-let isdigitch ch = ch >= '0' && ch <= '9'
-let isspacech ch = ch = ' ' || ch = '\t' || ch = '\n' || ch = '\r' || ch = '\012'
+(* Nothing when the source is in the pattern subset, otherwise one sentence
+   that says why not. *)
+let checkpattern source = match readpattern source with Ok _ -> None | Error sentence -> Some sentence
 
-let classmatch items negated ch =
-  let hit =
-    List.exists
-      (fun item ->
-        match item with
-        | IChar want -> ch = want
-        | IRange (from, upto) -> from <= ch && ch <= upto
-        | IDigit invert -> isdigitch ch <> invert
-        | IWord invert -> isword ch <> invert
-        | ISpace invert -> isspacech ch <> invert)
-      items
+type step =
+  | SChar of int
+  | SClass of int array * bool
+  | SStart
+  | SEnd
+  | SBoundary of bool
+  | SSplit of int * int
+  | SJump of int
+  | SMatch
+
+(* The tree as a flat array of steps. A count is written out turn by turn. *)
+let steps root =
+  let prog = ref (Array.make 64 SMatch) in
+  let count = ref 0 in
+
+  let emit step =
+    if !count = Array.length !prog then begin
+      let wider = Array.make (2 * !count) SMatch in
+      Array.blit !prog 0 wider 0 !count;
+      prog := wider
+    end;
+    !prog.(!count) <- step;
+    incr count;
+    !count - 1
   in
-  hit <> negated
 
-let rec matchnode node text pos cont =
-  let len = String.length text in
-  match node with
-  | RChar want -> pos < len && text.[pos] = want && cont (pos + 1)
-  | RAny -> pos < len && cont (pos + 1)
-  | RClass (items, negated) -> pos < len && classmatch items negated text.[pos] && cont (pos + 1)
-  | RStart -> pos = 0 && cont pos
-  | REnd -> pos = len && cont pos
-  | RSeq nodes -> matchseq nodes text pos cont
-  | RAlt branches -> List.exists (fun branch -> matchnode branch text pos cont) branches
-  | RRepeat (inner, min, max, greedy) -> matchrepeat inner min max greedy 0 text pos cont
+  (* A split is emitted before the step it jumps past is known. *)
+  let splitto split = !prog.(split) <- SSplit (split + 1, !count) in
 
-and matchseq nodes text pos cont =
-  match nodes with
-  | [] -> cont pos
-  | head :: rest -> matchnode head text pos (fun next -> matchseq rest text next cont)
-
-and matchrepeat inner min max greedy count text pos cont =
-  let canmore = match max with None -> true | Some limit -> count < limit in
-  let takemore () =
-    canmore
-    && matchnode inner text pos (fun next ->
-           (* A zero-width repeat would loop forever. *)
-           next > pos && matchrepeat inner min max greedy (count + 1) text next cont)
+  let rec build node =
+    match node with
+    | PChar unit -> ignore (emit (SChar unit))
+    | PClass (ranges, negated) -> ignore (emit (SClass (ranges, negated)))
+    | PStart -> ignore (emit SStart)
+    | PEnd -> ignore (emit SEnd)
+    | PBoundary negated -> ignore (emit (SBoundary negated))
+    | PGroup inner -> build inner
+    | PSeq nodes -> List.iter build nodes
+    | PAlt branches ->
+      let jumps = ref [] in
+      let rec each branches =
+        match branches with
+        | [] -> ()
+        | [ last ] -> build last
+        | branch :: rest ->
+          let split = emit SMatch in
+          build branch;
+          jumps := emit SMatch :: !jumps;
+          splitto split;
+          each rest
+      in
+      each branches;
+      List.iter (fun jump -> !prog.(jump) <- SJump !count) !jumps
+    | PRepeat (inner, min, max) -> (
+      for _turn = 1 to min do
+        build inner
+      done;
+      match max with
+      | None ->
+        let split = emit SMatch in
+        build inner;
+        ignore (emit (SJump split));
+        splitto split
+      | Some most ->
+        let splits = ref [] in
+        for _turn = min + 1 to most do
+          splits := emit SMatch :: !splits;
+          build inner
+        done;
+        List.iter splitto !splits)
   in
-  let stopnow () = count >= min && cont pos in
-  if greedy then takemore () || stopnow () else stopnow () || takemore ()
 
-(* Is the pattern found anywhere in the text? *)
+  build root;
+  ignore (emit SMatch);
+  Array.sub !prog 0 !count
+
+(* Is the compiled pattern found anywhere in the units of a text? They are
+   read once, left to right, holding the set of steps that are live. *)
+let run prog subject =
+  let size = Array.length subject in
+  let count = Array.length prog in
+  let mark = Array.make count (-1) in
+  let stack = Array.make ((2 * count) + 1) 0 in
+  let found = ref false in
+  let isword at = 0 <= at && at < size && inranges wordset subject.(at) in
+
+  (* Add a step at a position, following the steps that take no character. *)
+  let add list filled first pos =
+    let filled = ref filled in
+    let top = ref 1 in
+    stack.(0) <- first;
+    while 0 < !top do
+      decr top;
+      let pc = stack.(!top) in
+      if mark.(pc) <> pos then begin
+        mark.(pc) <- pos;
+        let follow =
+          match prog.(pc) with
+          | SJump target -> target
+          | SSplit (next, other) ->
+            stack.(!top) <- other;
+            incr top;
+            next
+          | SStart -> if pos = 0 then pc + 1 else -1
+          | SEnd -> if pos = size then pc + 1 else -1
+          | SBoundary negated ->
+            if (isword (pos - 1) <> isword pos) <> negated then pc + 1 else -1
+          | SMatch ->
+            found := true;
+            -1
+          | SChar _ | SClass _ ->
+            list.(!filled) <- pc;
+            incr filled;
+            -1
+        in
+        if 0 <= follow then begin
+          stack.(!top) <- follow;
+          incr top
+        end
+      end
+    done;
+    !filled
+  in
+
+  let live = ref (Array.make count 0) in
+  let next = ref (Array.make count 0) in
+  let nlive = ref 0 in
+  let pos = ref 0 in
+  let running = ref true in
+  while !running do
+    (* A new thread at every position: the pattern may be found anywhere. *)
+    nlive := add !live !nlive 0 !pos;
+    if !found || size <= !pos then running := false
+    else begin
+      let unit = subject.(!pos) in
+      let nnext = ref 0 in
+      (* The steps added for pos + 1 are marked with pos + 1, so one mark serves both lists. *)
+      for index = 0 to !nlive - 1 do
+        let pc = !live.(index) in
+        let takes =
+          match prog.(pc) with
+          | SChar want -> unit = want
+          | SClass (ranges, negated) -> inranges ranges unit <> negated
+          | _ -> false
+        in
+        if takes then nnext := add !next !nnext (pc + 1) (!pos + 1)
+      done;
+      if !found then running := false
+      else begin
+        let spare = !live in
+        live := !next;
+        next := spare;
+        nlive := !nnext;
+        incr pos
+      end
+    end
+  done;
+  !found
+
+(* Is the pattern found anywhere in the text? No for a source outside the subset. *)
 let regex_find pattern text =
-  match regex_parse pattern with
-  | exception Regex_error _ -> false
-  | root ->
-    let len = String.length text in
-    let rec attempt start =
-      if start > len then false
-      else if matchnode root text start (fun _ -> true) then true
-      else attempt (start + 1)
-    in
-    attempt 0
+  match readpattern pattern with Ok root -> run (steps root) (units text) | Error _ -> false
 
 (* ---- runner -------------------------------------------------------- *)
 
@@ -871,27 +1192,42 @@ let errmessage err =
   | Failure message -> message
   | other -> Printexc.to_string other
 
-(* Match one leaf: /regex/ or case-insensitive substring for strings. *)
-let matchval check base =
-  if deepequal check base then true
+(* The source of a want that is a pattern: two slashes around one unit or
+   more, none of them a line end. Any other want is a text. *)
+let sourceof want =
+  let len = String.length want in
+  let rec lineend at =
+    at < len
+    && (want.[at] = '\n' || want.[at] = '\r'
+       || (want.[at] = '\xe2' && at + 2 < len && want.[at + 1] = '\x80'
+          && (want.[at + 2] = '\xa8' || want.[at + 2] = '\xa9'))
+       || lineend (at + 1))
+  in
+  if len < 3 || want.[0] <> '/' || want.[len - 1] <> '/' || lineend 0 then None
+  else Some (String.sub want 1 (len - 2))
+
+(* Whether the want is found in the value, or the gate's sentence for a
+   pattern outside the subset. *)
+let matchleaf check base =
+  if deepequal check base then Ok true
   else
     let want =
       match asstr check with
       | Some text when text = undefmark || text = nullmark -> Null
       | _ -> check
     in
-    if isnone want then isnone base || asstr base = Some nullmark
+    if isnone want then Ok (isnone base || asstr base = Some nullmark)
     else
       match asstr want with
       (* An empty want is not a wildcard: the empty string is a substring of
          everything, so `match:{out:""}` (or `err:""`) would accept any value. *)
-      | Some "" -> asstr base = Some ""
-      | Some text ->
+      | Some "" -> Ok (asstr base = Some "")
+      | Some text -> (
         let basestr = stringify base in
-        let tlen = String.length text in
-        if tlen > 2 && text.[0] = '/' && text.[tlen - 1] = '/' then
-          regex_find (String.sub text 1 (tlen - 2)) basestr
-        else
+        match sourceof text with
+        | Some source ->
+          Result.map (fun root -> run (steps root) (units basestr)) (readpattern source)
+        | None ->
           let lowbase = String.lowercase_ascii basestr in
           let lowwant = String.lowercase_ascii text in
           let blen = String.length lowbase in
@@ -901,8 +1237,14 @@ let matchval check base =
             else if String.sub lowbase at wlen = lowwant then true
             else search (at + 1)
           in
-          wlen = 0 || search 0
-      | None -> deepequal want base
+          Ok (wlen = 0 || search 0))
+      | None -> Ok (deepequal want base)
+
+(* Match one leaf: /regex/ or case-insensitive substring for strings. *)
+let matchval check base =
+  match matchleaf check base with
+  | Ok verdict -> verdict
+  | Error sentence -> raise (Omni_error ("omni: " ^ sentence))
 
 (* Convert NULLMARK sentinels back into real nulls. *)
 let nullmodifier value =
@@ -947,6 +1289,12 @@ let fail label index entry reason expected actual =
   (match actual with Some text -> Buffer.add_string buf ("\n  actual:   " ^ text) | None -> ());
   Buffer.add_string buf ("\n  entry:    " ^ stringify (entrysummary entry));
   Omni_error (Buffer.contents buf)
+
+(* The runner's own use of a want: a pattern the gate refuses fails the entry. *)
+let found label index entry check base =
+  match matchleaf check base with
+  | Ok verdict -> verdict
+  | Error sentence -> raise (fail label index entry sentence None None)
 
 let iswait wait = match jget wait "cause" with Str cause -> cause <> "" | _ -> false
 
@@ -1061,7 +1409,7 @@ let rec matchcheck label index entry check base path =
     else if isabsent baseval then
       raise
         (fail label index entry ("match failed at " ^ where) (Some (stringify leaf)) (Some "absent"))
-    else if not (matchval leaf baseval) then
+    else if not (found label index entry leaf baseval) then
       raise
         (fail label index entry ("match failed at " ^ where) (Some (stringify leaf))
            (Some (stringify baseval)))
@@ -1107,7 +1455,7 @@ let handleerror label index entry message provider =
     raise (fail label index entry "unexpected error" None (Some message))
   else
     let istrue = match entryerr with Bool true -> true | _ -> false in
-    if istrue || matchval entryerr (Str message) then begin
+    if istrue || found label index entry entryerr (Str message) then begin
       let check = jget entry "match" in
       if not (isnone check) then
         let base =

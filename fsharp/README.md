@@ -35,12 +35,17 @@ let FIB: Subject = fun args -> fib (Convert.ToInt32 args[0])
 | File | Contents |
 |---|---|
 | `src/Util.fs` | clone, deep equality, path lookup, walk, stringify, JSON parsing |
+| `src/Pattern.fs` | the gate of the pattern subset, and the pattern `Regex` is given |
 | `src/Runner.fs` | the runner |
 | `test/Fib.fs` | the system under test |
 | `test/Suite.fs` | the shared conformance suite |
-| `test/Ext.fs` | format version 1, `all`, and `wait` |
+| `test/Ext.fs` | format version 1, `all`, and `wait`, and the corpus's `pattern` section |
+| `test/Pattern.fs` | what the corpus cannot hold about a pattern |
 | `test/Live.fs` | live objects, cycles, numbers, and text |
 | `test/Main.fs` | the harness, and the checks that the runner can fail |
+
+`src/Runner.fs` calls into `src/Pattern.fs`, so a consumer that copies this
+port's files takes that file too, and compiles it between the other two.
 
 ## Notes
 
@@ -48,7 +53,13 @@ let FIB: Subject = fun args -> fib (Convert.ToInt32 args[0])
   `System.Text.RegularExpressions` for `/pattern/` matching.
 - .NET reads `\d`, `\w`, `\s`, `\b`, `.`, and `$` differently from the
   canonical port: its `\w` takes every letter Unicode has, for example. So
-  the runner spells them out before `Regex` compiles a pattern.
+  `Regex` is never given the author's source. The gate writes a pattern for
+  it as it reads the source, each character by number and each class as its
+  ranges.
+- A source outside the subset is refused with one sentence.
+  `Runner.checkpattern` returns it, and `None` for a source inside,
+  `Runner.matchval` raises it in an `OmniError`, and the runner fails the
+  entry with it. The subset is in `DOCS.md`, section 2.8.
 - A JSON map is a `Dictionary<string, obj>` and a JSON list a `List<obj>`.
   A subject may return any dictionary with string keys and any sequence, so
   an F# list, array, or `Map` result works as it is.

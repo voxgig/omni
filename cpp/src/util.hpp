@@ -254,6 +254,24 @@ inline std::string quote(const std::string& val) {
   return out + "\"";
 }
 
+// Is key `a` before key `b` by UTF-16 unit? In UTF-8 that is the order of the
+// bytes, but for a character past the BMP, which comes before one from U+E000
+// up.
+inline bool keybefore(const std::string& a, const std::string& b) {
+  auto rank = [](char ch) {
+    const unsigned int byte = static_cast<unsigned char>(ch);
+    return (0xEE == byte || 0xEF == byte) ? byte + 0x100 : byte;
+  };
+  size_t at = 0;
+  while (at < a.size() && at < b.size() && a[at] == b[at]) {
+    at++;
+  }
+  if (at == a.size() || at == b.size()) {
+    return a.size() < b.size();
+  }
+  return rank(a[at]) < rank(b[at]);
+}
+
 // Compact JSON text with map keys sorted, identical in every port.
 inline std::string jsonstr(const Json& val) {
   switch (val.type) {
@@ -280,8 +298,9 @@ inline std::string jsonstr(const Json& val) {
     case Json::Type::Map: {
       std::vector<std::pair<std::string, Json>> sorted = val.mapval;
       std::sort(sorted.begin(), sorted.end(),
-                [](const std::pair<std::string, Json>& a,
-                   const std::pair<std::string, Json>& b) { return a.first < b.first; });
+                [](const std::pair<std::string, Json>& a, const std::pair<std::string, Json>& b) {
+                  return keybefore(a.first, b.first);
+                });
 
       std::string out = "{";
       for (size_t index = 0; index < sorted.size(); index++) {

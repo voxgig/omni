@@ -60,7 +60,7 @@ can be replaced by one shared implementation (see
 | PHP | [`php/`](php/) | `php test/run.php` | |
 | Perl | [`perl/`](perl/) | `prove -Ilib -It t/` | core modules only |
 | Lua | [`lua/`](lua/) | `lua5.4 test/run.lua` | in-tree JSON parser + regex engine |
-| Go | [`go/`](go/) | `go test ./...` | errors returned, not thrown |
+| Go | [`go/`](go/) | `go test -count=1 ./...` | errors returned, not thrown |
 | Rust | [`rust/`](rust/) | `cargo test` | in-tree JSON parser + regex engine |
 | Java | [`java/`](java/) | `make test` | JDK only, in-tree JSON parser |
 | C# | [`csharp/`](csharp/) | `make test` | BCL only |
@@ -68,7 +68,7 @@ can be replaced by one shared implementation (see
 | Kotlin | [`kotlin/`](kotlin/) | `make test` | in-tree JSON parser |
 | Scala | [`scala/`](scala/) | `make test` | Scala 3; immutable values throughout |
 | Clojure | [`clojure/`](clojure/) | `make test` | in-tree JSON parser; native maps/vectors |
-| C | [`c/`](c/) | `make test` | C99 + POSIX regex, pooled allocation |
+| C | [`c/`](c/) | `make test` | C99, pooled allocation; in-tree regex engine |
 | C++ | [`cpp/`](cpp/) | `make test` | header-only, C++17 |
 | Zig | [`zig/`](zig/) | `make test` | failures returned; in-tree regex engine |
 | Swift | [`swift/`](swift/) | `make test` | in-tree JSON parser; NSRegularExpression |
@@ -113,6 +113,12 @@ toolchain to run its tests. Edit the aontu, never the JSON.
 Each port additionally asserts that the runner *fails* when it should - a
 green suite that cannot go red proves nothing.
 
+A second spec, [`spec/ext.json`](spec/ext.json), holds what the Fibonacci
+groups do not. Its `fib` section runs the three capabilities a spec has
+to require: `ctxargs`, `fn`, and `wait`. Its `pattern` section calls the
+runner's own `matchval` and `checkpattern`, and pins what a `/regex/`
+means in every port.
+
 ```
 $ make test
 ======== typescript ========
@@ -152,6 +158,11 @@ all ports passed
 | `match` | partial structure check against `{in, args, out, ctx, err}` |
 | `client` | name of a `DEF.client` entry to resolve the subject from |
 | `id`, `doc` | metadata: `id` appears in failure messages |
+
+A `/regex/` is held to one subset of regular expressions, the same in
+every port. Outside it the entry fails with one sentence that says why,
+and `checkpattern` gives that sentence for any source. The subset is in
+[`DOCS.md`](DOCS.md#28-patterns).
 
 Three sentinels bridge what JSON cannot say:
 
@@ -215,11 +226,14 @@ guide and the provider adapter.
 .
 ├── spec/
 │   ├── fib.aon      # the Fibonacci corpus - source of truth
-│   └── fib.json       # compiled from fib.aon; what the ports read
+│   ├── fib.json       # compiled from fib.aon; what the ports read
+│   ├── ext.aon        # entry capabilities and the pattern subset
+│   └── ext.json       # compiled from ext.aon
 ├── typescript/        # the canonical implementation
 ├── <lang>/            # one directory per port: src, test, Makefile, README
 ├── tools/
 │   ├── build-spec.js      # compiles spec/*.aon -> spec/*.json
+│   ├── check-spec-patterns.js # holds each spec's wants to the pattern subset
 │   ├── check_parity.py    # every port defines the canonical API
 │   └── struct_compat.sh   # run struct's own suite on omni
 ├── Makefile           # test / build / parity / spec / struct-compat

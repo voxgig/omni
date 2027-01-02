@@ -1,7 +1,8 @@
 # omni - TypeScript (canonical)
 
 The canonical omni implementation. Every other port is a translation of
-[`src/Runner.ts`](src/Runner.ts) and [`src/Util.ts`](src/Util.ts).
+[`src/Runner.ts`](src/Runner.ts), [`src/Util.ts`](src/Util.ts) and
+[`src/Pattern.ts`](src/Pattern.ts).
 
 ## Install
 
@@ -65,10 +66,14 @@ build` has run.
 |---|---|
 | `src/Runner.ts` | the runner: spec resolution, entry execution, matching |
 | `src/Util.ts` | clone, deep equality, path lookup, walk, stringify |
+| `src/Pattern.ts` | the gate of the pattern subset: `checkpattern` |
 | `src/index.ts` | the public API - the parity tool reads this list |
 | `compat/struct.ts` | drop-in replacement for struct's runner |
 | `test/fib.ts` | the system under test: a tiny Fibonacci library |
 | `test/fib.test.ts` | the shared conformance suite, plus runner self-checks |
+
+`src/Runner.ts` imports `src/Pattern.ts`, so a consumer that copies this
+port's files takes that file too.
 
 ## Notes
 
@@ -77,3 +82,9 @@ build` has run.
   `dist/`.
 - Node's own `assert` is deliberately not used for comparison - `deepequal`
   in `Util.ts` is the shared definition every port implements.
+- A `/pattern/` want is matched by `RegExp` with no flag, after
+  `checkpattern` has taken its source. A source outside the subset is
+  refused with one sentence: `matchval` throws it in an `OmniError`, and
+  the runner fails the entry with it. The subset is in `DOCS.md`, section
+  2.8, and [`src/Pattern.ts`](src/Pattern.ts) is what every other port's
+  gate is a translation of.

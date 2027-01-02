@@ -24,6 +24,38 @@ internal static partial class Program
         return Fib.FibRange(Util.ToNum(args[1]) + shift, Util.ToNum(args[2]) + shift);
     };
 
+    // The pattern pins reach MatchVal and CheckPattern through these
+    // subjects, which count their calls so that the suite can tell a
+    // skipped entry.
+    private static int patterncalls;
+
+    private static readonly Subject MATCHVAL = args =>
+    {
+        patterncalls++;
+        return Runner.MatchVal(args[0], args[1]);
+    };
+
+    private static readonly Subject CHECKPATTERN = args =>
+    {
+        patterncalls++;
+        return Runner.CheckPattern((string)args[0]) ?? "";
+    };
+
+    private static int PatternEntries(object val)
+    {
+        if (val is IList<object> list)
+        {
+            return list.Sum(PatternEntries);
+        }
+        if (!(val is IDictionary<string, object> map))
+        {
+            return 0;
+        }
+        object fn = map.ContainsKey("fn") ? map["fn"] : null;
+        int own = "matchval".Equals(fn) || "checkpattern".Equals(fn) ? 1 : 0;
+        return own + map.Values.Sum(PatternEntries);
+    }
+
     private static RunPack ExtRunner(object spec) => Runner.MakeRunner(spec, FibProvider(0)).Run("fib");
 
     private static object V1(IList<object> requires, params object[] set) =>
@@ -47,6 +79,24 @@ internal static partial class Program
         throw new InvalidOperationException("omni: expected OmniError matching: " + pattern);
     }
 
+    private static void RefusesWith(Action run, string message)
+    {
+        try
+        {
+            run();
+        }
+        catch (OmniError err)
+        {
+            if (message != err.Message)
+            {
+                throw new InvalidOperationException("omni: expected the message [" + message + "], got: " + err.Message);
+            }
+            return;
+        }
+
+        throw new InvalidOperationException("omni: expected OmniError with the message: " + message);
+    }
+
     private static IDictionary<string, object> WaitFlag(string id, string cause) =>
         Map(id, Map("cause", cause));
 
@@ -68,6 +118,22 @@ internal static partial class Program
         TestCase("ext ctxargs", () => R.RunSet(R.Set("ctxargs"), FIBSHIFTED));
         TestCase("ext fn", () => R.RunSet(R.Set("fn"), FIB));
         TestCase("ext wait", () => R.RunSet(R.Set("wait"), FIB));
+
+        TestCase("ext pattern", () =>
+        {
+            RunPack P = Runner.MakeRunner(SpecFile("ext.json"), FibProvider(0)).Run("pattern");
+            patterncalls = 0;
+            foreach (string group in ((IDictionary<string, object>)P.Spec).Keys)
+            {
+                P.RunSetFlags(P.Set(group), new Flags { Name = "pattern." + group });
+            }
+            int entries = PatternEntries(Runner.LoadSpec(SpecFile("ext.json")));
+            if (0 == entries || entries != patterncalls)
+            {
+                throw new InvalidOperationException(
+                    "omni: the pattern subjects ran " + patterncalls + " times for " + entries + " entries");
+            }
+        });
 
         TestCase("a waiting entry that passes fails the set", () =>
         {
@@ -193,6 +259,22 @@ internal static partial class Program
             Refuses(() => W.RunSetFlags(W.Set("g"), new Flags { All = true }, FIB),
                 @"^omni: fib: 2 of 3 entries failed\n.*fib\[0\]: result mismatch.*fib\[2\]: result mismatch");
             Refuses(() => W.RunSet(W.Set("g"), FIB), @"^omni: fib\[0\]: result mismatch");
+        });
+
+        TestCase("an entry whose want is a pattern outside the subset fails, with the gate's sentence", () =>
+        {
+            RunPack W = ExtRunner(V1(List(),
+                Map("in", -3.0, "err", "/index+?/"),
+                Map("in", 5.0, "out", 5.0, "match", Map("out", "/5{,2}/")),
+                Map("in", 6.0, "out", 8.0)));
+            string lazy = "omni: fib[0]: " + OUTSIDE +
+                "a lazy quantifier (the greedy one matches the same texts) at 6: /index+?/\n" +
+                "  entry:    {\"err\":\"/index+?/\",\"in\":-3,\"out\":\"__NULL__\"}";
+            string count = "omni: fib[1]: " + OUTSIDE + @"a { that opens no count (write \{) at 1: /5{,2}/" + "\n" +
+                "  entry:    {\"in\":5,\"match\":{\"out\":\"/5{,2}/\"},\"out\":5}";
+            RefusesWith(() => W.RunSetFlags(W.Set("g"), new Flags { All = true }, FIB),
+                "omni: fib: 2 of 3 entries failed\n" + lazy + "\n" + count);
+            RefusesWith(() => W.RunSet(W.Set("g"), FIB), lazy);
         });
     }
 }
