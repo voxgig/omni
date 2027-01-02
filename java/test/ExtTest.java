@@ -4,6 +4,7 @@
 // The capability suite: spec/ext.json requires ctxargs, fn and wait, and
 // every port that carries them runs it, beside the runner flag `all`.
 
+import com.voxgig.omni.Json;
 import com.voxgig.omni.Runner;
 import com.voxgig.omni.Runner.OmniError;
 import com.voxgig.omni.Runner.Provider;
@@ -274,7 +275,7 @@ public final class ExtTest {
     throw new IllegalStateException("omni: expected an OmniError: " + message);
   }
 
-  static void found(String want, Object value, boolean expected) {
+  static void found(Object want, Object value, boolean expected) {
     boolean got = Runner.matchval(want, value);
     FibTest.require(
         expected == got, "matchval " + Util.jsonstr(list(want, value)) + " gave " + got);
@@ -304,6 +305,19 @@ public final class ExtTest {
     found("/a\u2028+?/", "x/A\u2028+?/x", true);
     found("/a\u2029+?/", "x/A\u2029+?/x", true);
     found("//", "a//b", true);
+  }
+
+  static void markisnull() {
+    for (Object want : new Object[] {"__NULL__", "__UNDEF__", null, Json.ABSENT}) {
+      for (Object base : new Object[] {null, Json.ABSENT, "__NULL__"}) {
+        found(want, base, true);
+      }
+      for (Object base :
+          new Object[] {"", "null", "a __null__ b", "a __undef__ b", 0.0, false}) {
+        found(want, base, false);
+      }
+    }
+    found(null, "__UNDEF__", false);
   }
 
   static void checkpatternanswers() {
@@ -432,6 +446,57 @@ public final class ExtTest {
       first = err.getMessage();
     }
     FibTest.require(first.startsWith("omni: " + lazy), "without all, got [" + first + "]");
+  }
+
+  static void enginelimits() throws Exception {
+    String text = "a" + "x".repeat(1_000_000) + "b";
+    Subject subject =
+        args -> {
+          double n = ((Number) args[0]).doubleValue();
+          if (n < 0) {
+            throw new IllegalArgumentException(text);
+          }
+          return 0 == n ? text : args[0];
+        };
+
+    for (String source : new String[] {"a?".repeat(100_000), "(a|x)*b"}) {
+      String want = "/" + source + "/";
+      String refused = "pattern the engine refuses: " + want;
+      checked(source, null);
+      raises(() -> Runner.matchval(want, text), "omni: " + refused);
+
+      RunPack R =
+          runner(
+              v1(
+                  list("wait"),
+                  map("in", -1.0, "err", want),
+                  map("in", -1.0, "err", true, "match", map("err", map("message", want))),
+                  map("in", 0.0, "match", map("out", want)),
+                  map("in", -1.0, "err", want, "wait", map("cause", "engine#1")),
+                  map("in", 1.0, "out", 1.0)));
+
+      String all = "";
+      try {
+        R.runsetflags(R.set("g"), Runner.flags("all", true), subject);
+      } catch (OmniError err) {
+        all = err.getMessage();
+      }
+      FibTest.require(
+          all.startsWith("omni: fib: 3 of 5 entries failed\n"), "with all, " + all.length());
+      for (int index = 0; index < 3; index++) {
+        FibTest.require(
+            all.contains("fib[" + index + "]: " + refused + "\n"), "with all, entry " + index);
+      }
+
+      String first = "";
+      try {
+        R.runset(R.set("g"), subject);
+      } catch (OmniError err) {
+        first = err.getMessage();
+      }
+      FibTest.require(
+          first.startsWith("omni: fib[0]: " + refused + "\n"), "without all, " + first.length());
+    }
   }
 
   static void testcase(String name, FibTest.Body body) {
@@ -602,9 +667,13 @@ public final class ExtTest {
     testcase(
         "an entry whose want is a pattern outside the subset fails, with the gate's sentence",
         ExtTest::outsideentry);
+    testcase(
+        "a pattern, or a text, that the engine gives up on fails its entry, and the run goes on",
+        ExtTest::enginelimits);
 
     testcase("matchval raises on a pattern outside the subset", ExtTest::matchvalraises);
     testcase("equality and the form of a want come before the gate", ExtTest::formbeforegate);
+    testcase("a want that is a mark stands for null, and is no text", ExtTest::markisnull);
     testcase("checkpattern answers with nothing or one sentence", ExtTest::checkpatternanswers);
     testcase(
         "half of a character past the BMP is outside, wherever it stands", ExtTest::halfoutside);

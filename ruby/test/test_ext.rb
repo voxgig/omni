@@ -249,6 +249,38 @@ class TestExtRunner < Minitest::Test
     assert_equal lazy, err.message
   end
 
+  # Ruby 3.2 and later can hold every match of a process to a time.
+  if Regexp.respond_to?(:timeout=)
+    def test_a_text_the_engine_gives_up_on_fails_its_entry_and_the_run_goes_on
+      before = Regexp.timeout
+      text = 'a' + 'x' * 1_000_000 + 'c'
+      want = '/^a(x|y)*b$/'
+      refused = 'pattern the engine refuses: ' + want
+      subject = lambda do |n|
+        raise text if n.negative?
+
+        n.zero? ? text : n
+      end
+      r = extrunner(v1(['wait'], [{ 'in' => -1, 'err' => want },
+                                  { 'in' => -1, 'err' => true, 'match' => { 'err' => { 'message' => want } } },
+                                  { 'in' => 0, 'match' => { 'out' => want } },
+                                  { 'in' => -1, 'err' => want, 'wait' => { 'cause' => 'engine#1' } },
+                                  { 'in' => 1, 'out' => 1 }]))
+
+      Regexp.timeout = 0.001
+      one = assert_raises(VoxgigOmni::OmniError) { VoxgigOmni::Runner.matchval(want, text) }
+      all = assert_raises(VoxgigOmni::OmniError) { r[:runsetflags].call(r[:spec]['g'], { all: true }, subject) }
+      first = assert_raises(VoxgigOmni::OmniError) { r[:runset].call(r[:spec]['g'], subject) }
+
+      assert_equal 'omni: ' + refused, one.message
+      assert all.message.start_with?("omni: fib: 3 of 5 entries failed\n")
+      3.times { |index| assert_includes all.message, "fib[#{index}]: #{refused}\n" }
+      assert first.message.start_with?("omni: fib[0]: #{refused}\n")
+    ensure
+      Regexp.timeout = before
+    end
+  end
+
   def test_all_reports_every_failure
     r = extrunner(v1([], [{ 'in' => 5, 'out' => 6 }, { 'in' => 6, 'out' => 8 }, { 'in' => 7, 'out' => 14 }]))
     refuses('\Aomni: fib: 2 of 3 entries failed\n.*fib\[0\]: result mismatch.*fib\[2\]: result mismatch') do
@@ -261,9 +293,9 @@ end
 class TestExtPattern < Minitest::Test
   R = VoxgigOmni::Runner
 
-  # The bytes of a text, a want, and whether the want is found. A run of
-  # bytes that is no UTF-8 is read as one U+FFFD, and the byte that ended
-  # the run is read again.
+  # The bytes of a text, a want, and whether the want is found. A pattern
+  # reads a run of bytes that is no UTF-8 as one U+FFFD, and the byte that
+  # ended the run again. A want that is a text is searched for by its bytes.
   ILLFORMED = [
     ['41', '/^\u0041$/', true],
     ['7F', '/^\u007f$/', true],
@@ -317,7 +349,11 @@ class TestExtPattern < Minitest::Test
     ['41 FF 42', '/^AB$/', false],
     ['41 FF 42', 'b', true],
     ['C3', 'a', false],
-    ['F0 9F 98', 'x', false]
+    ['F0 9F 98', 'x', false],
+    ['C3 41', 'a', true],
+    ['41 FF 42', "\xFFb", true],
+    ['E2 82', "\uFFFD", false],
+    ['FF', "\xFE", false]
   ].freeze
 
   def raises(want, base, sentence)

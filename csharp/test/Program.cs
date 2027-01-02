@@ -460,6 +460,12 @@ internal static partial class Program
 
     private static int Main(string[] args)
     {
+        if (0 < args.Length && TIMELIMIT == args[0])
+        {
+            TimeLimit();
+            return 0;
+        }
+
         if (0 < args.Length)
         {
             only = args[0];

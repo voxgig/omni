@@ -70,3 +70,6 @@ port's files takes that file too.
   outside the subset is refused with one sentence: `matchval` throws it in
   an `OmniError`, and the runner fails the entry with it. The subset is in
   `DOCS.md`, section 2.8.
+- `RegExp` keeps limits of its own, on the size of a pattern and on how far
+  a match may backtrack. Past one, `matchval` and the runner answer in the
+  same way, with `pattern the engine refuses: /<source>/`.

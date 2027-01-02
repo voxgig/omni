@@ -44,6 +44,10 @@ same way: `Subject := List Json → Except String Json`.
 - `jsonstr` writes the keys of a map in the order of their UTF-16 units,
   as the canonical does, which puts a key past the BMP before one from
   U+E000 up. `Lean.Json` holds them by code point.
+- `Lean.Json` holds a number as a whole mantissa and an exponent, and Lean's
+  `Json.parse` bounds neither. A number that a subject hands back with an
+  exponent far out is zero at once: `asnum`, `jsonstr`, and `deepequal` do
+  not raise ten to it.
 - Absence is `Option Json` with `none` meaning absent, as distinct from
   `some Json.null`, a JSON null.
 - The gate and the engine call themselves on the groups of a pattern, which

@@ -381,6 +381,18 @@ testcase('equality and the form of a want come before the gate', function()
   same(true, runner.matchval('//', 'a//b'))
 end)
 
+testcase('a want that is a mark stands for null, and is no text', function()
+  for _, want in ipairs({ '__NULL__', '__UNDEF__', u.NULL, u.ABSENT }) do
+    for _, base in ipairs({ u.NULL, u.ABSENT, '__NULL__' }) do
+      same(true, runner.matchval(want, base))
+    end
+    for _, base in ipairs({ '', 'null', 'a __null__ b', 'a __undef__ b', 0, false }) do
+      same(false, runner.matchval(want, base))
+    end
+  end
+  same(false, runner.matchval(u.NULL, '__UNDEF__'))
+end)
+
 testcase('checkpattern answers with nothing or one sentence', function()
   same(nil, runner.checkpattern('a+'))
   same(LAZY .. '2: /a+?/', runner.checkpattern('a+?'))

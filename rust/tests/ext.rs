@@ -437,6 +437,29 @@ fn pattern_equality_and_the_form_of_a_want_come_before_the_gate() {
 }
 
 #[test]
+fn pattern_a_want_that_is_a_mark_stands_for_null_and_is_no_text() {
+    let none = [Json::Null, Json::Absent, Json::str("__NULL__")];
+    let some = [
+        Json::str(""),
+        Json::str("null"),
+        Json::str("a __null__ b"),
+        Json::str("a __undef__ b"),
+        Json::Num(0.0),
+        Json::Bool(false),
+    ];
+
+    for want in none.iter().chain([&Json::str("__UNDEF__")]) {
+        for base in &none {
+            assert!(matchval(want, base), "{want:?} in {base:?}");
+        }
+        for base in &some {
+            assert!(!matchval(want, base), "{want:?} in {base:?}");
+        }
+    }
+    assert!(!matchval(&Json::Null, &Json::str("__UNDEF__")));
+}
+
+#[test]
 fn pattern_checkpattern_answers_with_nothing_or_one_sentence() {
     assert_eq!(None, checkpattern("a+"));
     assert_eq!(

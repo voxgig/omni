@@ -587,7 +587,10 @@ final class Runner
         return Pattern::checkpattern($source);
     }
 
-    /** Match one leaf: /regex/ or case-insensitive substring for strings. */
+    /**
+     * Match one leaf: for a string, a /pattern/, or a substring that ignores
+     * the case of A to Z.
+     */
     public static function matchval($check, $base): bool
     {
         $verdict = self::matchleaf($check, $base);
@@ -625,6 +628,15 @@ final class Runner
     }
 
     /**
+     * A to Z in lower case, and every other byte as it stands. An older PHP's
+     * own functions for that follow the locale.
+     */
+    private static function fold(string $text): string
+    {
+        return strtr($text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
+    }
+
+    /**
      * Whether the want is found in the value, or one sentence for a pattern
      * that is refused.
      */
@@ -658,7 +670,7 @@ final class Runner
                 return Pattern::search($source, $basestr);
             }
 
-            return false !== stripos($basestr, $want);
+            return str_contains(self::fold($basestr), self::fold($want));
         }
 
         if (is_callable($want)) {

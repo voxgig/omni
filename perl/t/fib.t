@@ -12,7 +12,7 @@ use File::Spec;
 use File::Temp ();
 use JSON::PP ();
 use POSIX ();
-use Test::More tests => 34;
+use Test::More tests => 37;
 
 use Voxgig::Omni::Runner qw(makeRunner);
 use Fib qw(fib fibinfo fibrange fibseq);
@@ -305,6 +305,106 @@ subtest 'deepequal: NaN equals NaN, structurally' => sub {
     ok( !Voxgig::Omni::Util::deepequal( 1.0, $nan1 ), 'a real number does not equal NaN' );
     ok( !Voxgig::Omni::Util::deepequal( JSON::PP::true, 1 ), 'a bool is never a number' );
     ok( !Voxgig::Omni::Util::deepequal( 1, 2 ), 'different numbers are not equal' );
+};
+
+# What Perl itself says it made a scalar as, where it has the means to say.
+my $MADEASNUMBER = do {
+    no strict 'refs';
+    my $name = 'builtin::created_as_number';
+    defined &$name ? \&$name : undef;
+};
+
+subtest 'a number and a text that reads as that number are two values' => sub {
+    my $inf  = 9**9**9;
+    my @rows = (
+        [ 5,            '5', '5',    '5.0', ' 5', '05', '+5', '5e0' ],
+        [ 1.5,          '1.5',  '1.5',  '1.50' ],
+        [ -3,           '-3',   '-3' ],
+        [ 0,            '0',    '0',    '-0', '0.0' ],
+        [ 1000,         '1000', '1000', '1e3' ],
+        [ $inf,         'null', 'Inf',  'Infinity' ],
+        [ -$inf,        'null', '-Inf' ],
+        [ $inf - $inf,  'null', 'NaN',  'nan' ],
+    );
+    for my $row (@rows) {
+        my ( $number, $written, @texts ) = @$row;
+        my $copy = $number;
+        my $name = "the number $copy";
+        ok( Voxgig::Omni::Util::isnum($number), "$name is a number" );
+        is( Voxgig::Omni::Util::jsonstr($number), $written, "$name is written as one" );
+        ok( Voxgig::Omni::Util::deepequal( $number, 1 * $number ), "$name equals itself" );
+        for my $text (@texts) {
+            ok( !Voxgig::Omni::Util::isnum($text), "'$text' is a text" );
+            is( Voxgig::Omni::Util::jsonstr($text), qq{"$text"}, "'$text' is written in quotes" );
+            is( Voxgig::Omni::Util::stringify($text), $text, "'$text' is its own text" );
+            ok( !Voxgig::Omni::Util::deepequal( $number, $text ), "$name does not equal '$text'" );
+            ok( !Voxgig::Omni::Util::deepequal( $text, $number ), "'$text' does not equal $name" );
+            ok( !Voxgig::Omni::Runner::matchval( $number, $text ), "$name is not found in '$text'" );
+        }
+    }
+    ok( !Voxgig::Omni::Util::deepequal( 'NaN', 'nan' ), 'two spellings are two texts' );
+    done_testing();
+};
+
+# A Perl that keeps no note of how a scalar began cannot tell a number that
+# has been written from a text that has been counted with.
+subtest 'a scalar stays what it was made as, as far as Perl can tell' => sub {
+    my ( $whole, $float, $text, $point ) = ( 5, 2.5, '5', '2.5' );
+    my $said = "$whole and $float";
+    my $sum  = $text + $point;
+
+    my @rows = (
+        [ $whole, 5,   '5',   'number', 'used' ],
+        [ $text,  5,   '5',   'text',   'used' ],
+        [ $point, 2.5, '2.5', 'text',   'used' ],
+        [ JSON::PP::decode_json('[5]')->[0],   5, '5', 'number', 'read' ],
+        [ JSON::PP::decode_json('["5"]')->[0], 5, '5', 'text',   'read' ],
+    );
+
+    # Some of those Perls do tell a fraction that has been written.
+    push @rows, [ $float, 2.5, '2.5', 'number', 'used' ] if $MADEASNUMBER;
+
+    for my $row (@rows) {
+        my ( $scalar, $number, $spelling, $made, $since ) = @$row;
+        my $both = !$MADEASNUMBER && 'used' eq $since;
+
+        is( $MADEASNUMBER->($scalar) ? 'number' : 'text', $made, "$since: Perl made a $made" )
+          if $MADEASNUMBER;
+        is( Voxgig::Omni::Util::deepequal( $scalar, $number ), $both || 'number' eq $made ? 1 : 0,
+            "$since: the $made $spelling and the number" );
+        is( Voxgig::Omni::Util::deepequal( $scalar, $spelling ), $both || 'text' eq $made ? 1 : 0,
+            "$since: the $made $spelling and the text" );
+    }
+
+    my @empty = ();
+    ok( Voxgig::Omni::Util::deepequal( scalar(@empty), 0 ), 'the count of an empty list is 0' );
+    is( Voxgig::Omni::Util::jsonstr( scalar(@empty) ), '0', 'and is written as one' );
+
+    my $true = 1 == 1;
+    is( Voxgig::Omni::Util::deepequal( $true, 1 ) + Voxgig::Omni::Util::deepequal( $true, JSON::PP::true() ),
+        1, q{Perl's own true is JSON's, or the number 1 where JSON::PP does not know it} );
+    done_testing();
+};
+
+subtest 'a whole number longer than an integer is read as a number, and a text as it stands' => sub {
+    plan tests => 3;
+
+    my $long = '123456789012345678901';
+    my ( $handle, $path ) = File::Temp::tempfile( SUFFIX => '.json', UNLINK => 1 );
+    print {$handle} qq({"$long":[$long,-$long,12345678901234567890,-12345678901234567890],)
+      . qq("text":["$long","a\\"$long","\\\\","$long","-$long,"],)
+      . qq("point":[$long.5,0.$long,${long}e-20,1e00000000000000000000002]});
+    close($handle);
+
+    my $spec = Voxgig::Omni::Runner::loadspec($path);
+    is( Voxgig::Omni::Util::jsonstr( $spec->{$long} ),
+        '[123456789012345680000,-123456789012345680000,12345678901234567000,-12345678901234567000]',
+        'whole numbers' );
+    is( Voxgig::Omni::Util::jsonstr( $spec->{text} ),
+        qq(["$long","a\\"$long","\\\\","$long","-$long,"]), 'texts' );
+    is( Voxgig::Omni::Util::jsonstr( $spec->{point} ),
+        '[123456789012345680000,0.12345678901234568,1.2345678901234567,100]',
+        'a fraction and an exponent' );
 };
 
 # tools/comma_locale.sh runs this file a second time, in the locale it sets,

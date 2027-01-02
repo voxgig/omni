@@ -854,8 +854,9 @@ void patterngate() {
   require(matches("/a+/", "caab"), "/a+/ must match caab");
 }
 
-// Each text is its bytes, and each want says what units it is read as: an
-// ill-formed run is one U+FFFD, and the byte that ended it is read again.
+// Each text is its bytes, and each pattern says what units it is read as: an
+// ill-formed run is one U+FFFD, and the byte that ended it is read again. A
+// want that is a text is searched for by its bytes.
 void patternbytes() {
   struct Row {
     const char* text;
@@ -916,6 +917,10 @@ void patternbytes() {
       {"\x41\xFF\x42", "b", true},
       {"\xC3", "a", false},
       {"\xF0\x9F\x98", "x", false},
+      {"\xC3\x41", "a", true},
+      {"\x41\xFF\x42", "\xFF" "b", true},
+      {"\xE2\x82", "\xEF\xBF\xBD", false},
+      {"\xFF", "\xFE", false},
   };
 
   for (const Row& row : rows) {

@@ -38,10 +38,23 @@ that copies this port's files takes that file too.
 
 ## Notes
 
-- Core modules only: `JSON::PP`, `Scalar::Util`, `Test::More`.
-- Perl scalars are untyped, so the string `"5"` and the number `5` cannot
-  be told apart. Booleans are `JSON::PP::Boolean` objects, and a subject
-  that returns a boolean must return `JSON::PP::true`/`false`.
+- Core modules only: `B`, `JSON::PP`, `Scalar::Util`, `Test::More`.
+- A Perl scalar has no type of its own, so the port asks Perl how it made
+  one, by the flags that `B` reads. A number of a spec is a number, however
+  long, and a string is a text, so `5` does not equal `"5"`. What a subject
+  hands back goes by the same rule. A number that it takes out of a text is
+  a text, whether by a pattern, `split`, or `sprintf`, or as the key of a
+  hash. `0 + $text` is the number.
+- Perl marks some scalars as a number and a text at once. The port cannot
+  tell which one was meant, and lets such a scalar equal both. In Perl 5.38
+  that is the count of an empty list, `scalar @empty`. In Perl 5.34 it is
+  also a whole number that has been written, as by `"$count"`, a text that
+  has been counted with, and Perl's own true, `1 == 1`. The suite was run
+  with 5.38.2 and 5.34.0.
+- Booleans are `JSON::PP::Boolean` objects, and a subject that returns a
+  boolean must return `JSON::PP::true`/`false`. The `JSON::PP` of Perl 5.38
+  takes Perl's own true and false for booleans as well. The one of Perl
+  5.34 does not.
 - Absence is the `Voxgig::Omni::Absent` singleton; `undef` is a real null.
 - Perl's engine matches a `/pattern/`, though never the one the author
   wrote. `checkpattern` takes the source first: one outside the subset is

@@ -653,7 +653,10 @@ defmodule Voxgig.Omni.Runner do
   """
   def checkpattern(source), do: Pattern.checkpattern(source)
 
-  @doc "Match one leaf: /regex/ or case-insensitive substring for strings."
+  @doc """
+  Match one leaf: for a string, a /pattern/, or a substring that ignores the
+  case of A to Z.
+  """
   def matchval(check, base) do
     case matchleaf(check, base) do
       verdict when is_binary(verdict) -> raise OmniError, message: "omni: " <> verdict
@@ -705,7 +708,7 @@ defmodule Voxgig.Omni.Runner do
         basestr = U.stringify(base)
 
         case sourceof(want) do
-          nil -> String.contains?(String.downcase(basestr), String.downcase(want))
+          nil -> String.contains?(String.downcase(basestr, :ascii), String.downcase(want, :ascii))
           source -> Pattern.search(source, basestr)
         end
 

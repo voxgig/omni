@@ -968,8 +968,9 @@ fn matchwalk(
     }
 }
 
-/// Match one leaf: /regex/ or case-insensitive substring for strings. A
-/// pattern outside the subset is not found: `checkpattern` says why.
+/// Match one leaf: for a string, a /pattern/, or a substring that ignores the
+/// case of A to Z. A pattern outside the subset is not found: `checkpattern`
+/// says why.
 pub fn matchval(check: &Json, base: &Json) -> bool {
     matchleaf(check, base).unwrap_or(false)
 }
@@ -1005,7 +1006,10 @@ fn matchleaf(check: &Json, base: &Json) -> Result<bool, String> {
         return Ok(true);
     }
 
-    let want = check.clone();
+    let want = match check.asstr() {
+        Some(UNDEFMARK | NULLMARK) => Json::Null,
+        _ => check.clone(),
+    };
 
     if want.isnone() {
         return Ok(base.isnone() || Some(NULLMARK) == base.asstr());
@@ -1023,7 +1027,9 @@ fn matchleaf(check: &Json, base: &Json) -> Result<bool, String> {
             return Regex::new(source).map(|regex| regex.is_match(&basestr));
         }
 
-        return Ok(basestr.to_lowercase().contains(&text.to_lowercase()));
+        return Ok(basestr
+            .to_ascii_lowercase()
+            .contains(&text.to_ascii_lowercase()));
     }
 
     Ok(deepequal(&want, base))

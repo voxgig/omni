@@ -235,8 +235,9 @@ int omni_runset(omni_runpack *pack, omni_json *testspec, omni_subject *subject, 
 int omni_runsetflags(omni_runpack *pack, omni_json *testspec, omni_flags flags,
                      omni_subject *subject, char **errout);
 
-/* Match one leaf value: /regex/ or case-insensitive substring. A pattern
- * outside the subset is not found: omni_checkpattern says why. */
+/* Match one leaf value: for a string, a /pattern/, or a substring that ignores
+ * the case of A to Z. A pattern outside the subset is not found:
+ * omni_checkpattern says why. */
 int omni_matchval(omni_pool *pool, const omni_json *check, const omni_json *base);
 
 #endif /* VOXGIG_OMNI_H */

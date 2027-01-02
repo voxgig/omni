@@ -47,6 +47,12 @@ copies this port's files takes that file too.
   does not match `é`, and `.` takes half of a character past the BMP.
 - `bool` is a subclass of `int` in Python, so `deepequal` and `isnum`
   check for booleans first: `True` never equals `1`.
+- A whole number that rounds past the double range is written `null`, as
+  the canonical writes the `Infinity` it reads from such a numeral. Python
+  refuses to give the text of a whole number of more than 4,300 digits,
+  unless the program sets another limit. A text refused so, of a map's key
+  or an error, is `null` too. The port never changes the limit
+  (`DOCS.md`, section 9).
 - Python has no `undefined`, so absence is the `ABSENT` singleton in
   `util.py`. `getpath` returns it for a missing step.
 - The provider is a plain dict of callables.

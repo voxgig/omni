@@ -588,6 +588,78 @@ fn checkrange(io: std.Io) !void {
     report(label, null);
 }
 
+fn callGiven(self: *const omni.Subject, _: []const Json) omni.SubjectResult {
+    const given: *const Json = @ptrCast(@alignCast(self.data.?));
+    return .{ .ok = given.* };
+}
+
+// A subject may hand back what std.json gave it, and that is the text of a
+// number that is not finite, or is whole and past 64 bits. A loaded spec
+// holds no such value, so this is pinned here.
+fn keptnumbers() anyerror!?[]const u8 {
+    const inf = std.math.inf(f64);
+    const nan = std.math.nan(f64);
+    const Row = struct { numeral: []const u8, read: bool = true, num: f64, text: []const u8 };
+    const rows = [_]Row{
+        .{ .numeral = "9223372036854775808", .num = 9223372036854775808.0, .text = "9223372036854776000" },
+        .{ .numeral = "-9223372036854775809", .num = -9223372036854775808.0, .text = "-9223372036854776000" },
+        .{ .numeral = "18446744073709551616", .num = 18446744073709551616.0, .text = "18446744073709552000" },
+        .{ .numeral = "123456789012345678901234567890", .num = 1.2345678901234568e29, .text = "1.2345678901234568e+29" },
+        .{ .numeral = "-123456789012345678901234567890", .num = -1.2345678901234568e29, .text = "-1.2345678901234568e+29" },
+        .{ .numeral = "1.7976931348623159e308", .num = inf, .text = "null" },
+        .{ .numeral = "1e400", .num = inf, .text = "null" },
+        .{ .numeral = "-1e400", .num = -inf, .text = "null" },
+        .{ .numeral = try repeated("9", 1000, ""), .num = inf, .text = "null" },
+        .{ .numeral = "5", .read = false, .num = 5, .text = "5" },
+        .{ .numeral = "-0", .read = false, .num = 0, .text = "0" },
+        .{ .numeral = "", .read = false, .num = nan, .text = "null" },
+        .{ .numeral = "abc", .read = false, .num = nan, .text = "null" },
+    };
+
+    for (rows) |row| {
+        const given: Json = if (row.read) try jsonof(row.numeral) else .{ .number_string = row.numeral };
+        if (.number_string != given) {
+            return try std.fmt.allocPrint(ALLOC, "omni: std.json kept no text of {s}", .{row.numeral});
+        }
+
+        const want = omni.jnum(row.num);
+        if (!omni.deepequal(given, want) or !omni.deepequal(want, given) or
+            omni.deepequal(given, omni.jnum(7)) or omni.deepequal(given, omni.jstr(row.numeral)))
+        {
+            return try std.fmt.allocPrint(ALLOC, "omni: {s} equals what it should not", .{row.numeral});
+        }
+
+        const spec = try jsonof(
+            \\{"fib":{"g":{"set":[{"in":1,"out":0},{"in":1,"out":7},{"in":1,"match":{"out":"zzz"}}]}}}
+        );
+        try spec.object.get("fib").?.object.get("g").?.object.get("set").?
+            .array.items[0].object.put(ALLOC, "out", want);
+
+        const runner = try omni.makeRunnerSpec(ALLOC, spec, &omni.Provider{});
+        const pack = try runner.runner("fib", null);
+        const subject = omni.Subject{ .call = callGiven, .data = &given };
+        const said = try pack.runsetflags(pack.set("g"), .{ .all = true }, &subject) orelse
+            return "omni: expected a failure, got none";
+
+        const expected = try std.fmt.allocPrint(ALLOC,
+            \\omni: fib: 2 of 3 entries failed
+            \\omni: fib[1]: result mismatch
+            \\  expected: 7
+            \\  actual:   {s}
+            \\  entry:    {{"in":1,"out":7}}
+            \\omni: fib[2]: match failed at out
+            \\  expected: zzz
+            \\  actual:   {s}
+            \\  entry:    {{"in":1,"match":{{"out":"zzz"}},"out":"__NULL__"}}
+        , .{ row.text, row.text });
+        if (!std.mem.eql(u8, expected, said)) {
+            return said;
+        }
+    }
+
+    return null;
+}
+
 // deepequal is structural, not IEEE: NaN equals NaN. Nothing in
 // spec/fib.json can pin that - JSON has no NaN literal - so the contract
 // is pinned here instead.
@@ -1359,8 +1431,9 @@ fn patterngate() anyerror!?[]const u8 {
     return if (omni.regex.find(ALLOC, "a+", "caab")) null else "omni: a+ was not found in caab";
 }
 
-// Each text is its bytes, and each want says what units it is read as: an
-// ill-formed run is one U+FFFD, and the byte that ended it is read again.
+// Each text is its bytes, and each pattern says what units it is read as: an
+// ill-formed run is one U+FFFD, and the byte that ended it is read again. A
+// want that is a text is searched for by its bytes.
 fn patternbytes() anyerror!?[]const u8 {
     const rows = [_]struct { []const u8, []const u8, bool }{
         .{ "\x41", "/^\\u0041$/", true },
@@ -1419,6 +1492,10 @@ fn patternbytes() anyerror!?[]const u8 {
         .{ "\x41\xff\x42", "b", true },
         .{ "\xc3", "a", false },
         .{ "\xf0\x9f\x98", "x", false },
+        .{ "\xc3\x41", "a", true },
+        .{ "\x41\xff\x42", "\xffb", true },
+        .{ "\xe2\x82", "\xef\xbf\xbd", false },
+        .{ "\xff", "\xfe", false },
     };
 
     for (rows) |row| {
@@ -1700,6 +1777,7 @@ pub fn main(init: std.process.Init) !void {
     try checknan();
     try checknumstr();
     try checkrange(init.io);
+    try check("a subject may hand back a number that std.json keeps as text", keptnumbers);
     try extsuite(init.io);
     try patternsuite(init.io);
     try livesuite();

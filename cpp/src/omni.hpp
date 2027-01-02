@@ -432,8 +432,9 @@ inline bool matchleaf(const Json& check, const Json& base, std::optional<std::st
   return deepequal(want, base);
 }
 
-// Match one leaf: /pattern/ or case-insensitive substring for strings. A
-// pattern outside the subset is an OmniError that holds the gate's sentence.
+// Match one leaf: for a string, a /pattern/, or a substring that ignores the
+// case of A to Z. A pattern outside the subset is an OmniError that holds the
+// gate's sentence.
 inline bool matchval(const Json& check, const Json& base) {
   std::optional<std::string> said;
   const bool verdict = matchleaf(check, base, said);

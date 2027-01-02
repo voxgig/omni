@@ -1449,8 +1449,9 @@ static void patternentryfails(omni_subject *fibsubject) {
   report(label, 0 != strcmp(err, lazy), err);
 }
 
-/* Each text is its bytes, and each want says what units it is read as: an
- * ill-formed run is one U+FFFD, and the byte that ended it is read again. */
+/* Each text is its bytes, and each pattern says what units it is read as: an
+ * ill-formed run is one U+FFFD, and the byte that ended it is read again. A
+ * want that is a text is searched for by its bytes. */
 static void patternbytes(void) {
   const char *label = "pattern: a text held as bytes is read as UTF-16 units";
   static const struct {
@@ -1511,6 +1512,10 @@ static void patternbytes(void) {
       {"\x41\xFF\x42", "b", 1},
       {"\xC3", "a", 0},
       {"\xF0\x9F\x98", "x", 0},
+      {"\xC3\x41", "a", 1},
+      {"\x41\xFF\x42", "\xFF" "b", 1},
+      {"\xE2\x82", "\xEF\xBF\xBD", 0},
+      {"\xFF", "\xFE", 0},
   };
   const char *bad = NULL;
   size_t index;

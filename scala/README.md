@@ -49,6 +49,10 @@ this port's files takes that file too.
   the subset is refused with one sentence: `Runner.matchval` throws it in
   an `OmniError`, and the runner fails the entry with it. The subset is in
   `DOCS.md`, section 2.8.
+- `java.util.regex` uses the stack of the thread that calls it, and can run
+  out of it on a long pattern or a long text. `matchval` and the runner then
+  answer in the same way, with `pattern the engine refuses: /<source>/`. A
+  thread with a larger stack goes further.
 - Values are immutable throughout: the runner rebuilds an entry rather than
   mutating it, which is why `runsetflags` threads the entry through.
 - The Scala 3 launcher is a project runner, so `make test` uses

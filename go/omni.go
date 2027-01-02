@@ -794,8 +794,9 @@ func Match(flags Flags, index int, entry map[string]any, check any, base any) er
 	return failure
 }
 
-// MatchVal matches one leaf: a /pattern/ or a case-insensitive substring for
-// strings. A pattern outside the subset is not found: CheckPattern says why.
+// MatchVal matches one leaf: for a string, a /pattern/, or a substring that
+// ignores the case of A to Z. A pattern outside the subset is not found:
+// CheckPattern says why.
 func MatchVal(check any, base any) bool {
 	is, _ := matchleaf(check, base)
 	return is
@@ -828,6 +829,17 @@ func sourceof(want string) (string, bool) {
 	return source, !strings.ContainsAny(source, "\n\r\u2028\u2029")
 }
 
+// fold writes A to Z in lower case, and leaves every other byte as it stands.
+func fold(text string) string {
+	low := []byte(text)
+	for at, unit := range low {
+		if 'A' <= unit && unit <= 'Z' {
+			low[at] = unit + ('a' - 'A')
+		}
+	}
+	return string(low)
+}
+
 // matchleaf reports whether the want is found in the value, or gives the
 // gate's sentence for a pattern outside the subset.
 func matchleaf(check any, base any) (bool, string) {
@@ -836,8 +848,11 @@ func matchleaf(check any, base any) (bool, string) {
 	}
 
 	want := check
+	if UNDEFMARK == want || NULLMARK == want {
+		want = nil
+	}
 
-	if nil == want {
+	if nil == want || IsAbsent(want) {
 		return nil == base || IsAbsent(base) || NULLMARK == base, ""
 	}
 
@@ -853,7 +868,7 @@ func matchleaf(check any, base any) (bool, string) {
 			return findpattern(source, basestr)
 		}
 
-		return strings.Contains(strings.ToLower(basestr), strings.ToLower(text)), ""
+		return strings.Contains(fold(basestr), fold(text)), ""
 	}
 
 	return DeepEqual(want, base), ""

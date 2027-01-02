@@ -1,9 +1,11 @@
 // What the corpus cannot hold about a /pattern/ want: how MatchVal raises
 // for a source outside the subset, half of a character past the BMP, the
-// edges of a count, and the order of a map built in code.
+// edges of a count, a time limit of the process, and the order of a map
+// built in code.
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using Voxgig.Omni;
 
@@ -40,6 +42,40 @@ internal static partial class Program
     private static string Nest(string open, int depth) =>
         string.Concat(Enumerable.Repeat(open, depth)) + "a" + new string(')', depth);
 
+    // The argument that has this program run TimeLimit, and nothing else.
+    private const string TIMELIMIT = "--timelimit";
+
+    private static void TimeLimit()
+    {
+        AppDomain.CurrentDomain.SetData("REGEX_DEFAULT_MATCH_TIMEOUT", TimeSpan.FromMilliseconds(10));
+        string text = new string('a', 40) + "b";
+        const string want = "/^(a|aa)+$/";
+        const string refused = "pattern the engine refuses: " + want;
+        Subject subject = args =>
+        {
+            double n = (double)args[0];
+            return n < 0 ? throw new InvalidOperationException(text) : 0 == n ? text : args[0];
+        };
+
+        RefusesWith(() => Runner.MatchVal(want, text), "omni: " + refused);
+
+        RunPack W = ExtRunner(V1(List("wait"),
+            Map("in", -1.0, "err", want),
+            Map("in", -1.0, "err", true, "match", Map("err", Map("message", want))),
+            Map("in", 0.0, "match", Map("out", want)),
+            Map("in", -1.0, "err", want, "wait", Map("cause", "engine#1")),
+            Map("in", 1.0, "out", 1.0)));
+        string Entry(int index, string entry) =>
+            "omni: fib[" + index + "]: " + refused + "\n  entry:    " + entry;
+        string first = Entry(0, "{\"err\":\"" + want + "\",\"in\":-1,\"out\":\"__NULL__\"}");
+        RefusesWith(() => W.RunSetFlags(W.Set("g"), new Flags { All = true }, subject),
+            "omni: fib: 3 of 5 entries failed\n" + first + "\n" +
+            Entry(1, "{\"err\":true,\"in\":-1,\"match\":{\"err\":{\"message\":\"" + want +
+                "\"}},\"out\":\"__NULL__\"}") + "\n" +
+            Entry(2, "{\"in\":0,\"match\":{\"out\":\"" + want + "\"},\"out\":\"__NULL__\"}"));
+        RefusesWith(() => W.RunSet(W.Set("g"), subject), first);
+    }
+
     private static void PatternSuite()
     {
         TestCase("pattern: MatchVal raises on a pattern outside the subset", () =>
@@ -47,6 +83,19 @@ internal static partial class Program
             RefusesWith(() => Runner.MatchVal("/a+?/", "aa"), "omni: " + LAZY);
             RefusesWith(() => Runner.MatchVal("/a{,3}/", "a{,3}"),
                 "omni: " + OUTSIDE + @"a { that opens no count (write \{) at 1: /a{,3}/");
+        });
+
+        // Regex reads the limit once, before the first pattern of a process.
+        TestCase("pattern: a text that Regex gives up on fails its entry, and the run goes on", () =>
+        {
+            var start = new ProcessStartInfo(Environment.ProcessPath, TIMELIMIT) { RedirectStandardError = true };
+            using Process run = Process.Start(start);
+            string said = run.StandardError.ReadToEnd();
+            run.WaitForExit();
+            if (0 != run.ExitCode)
+            {
+                throw new InvalidOperationException("omni: under a time limit: " + said);
+            }
         });
 
         TestCase("pattern: equality and the form of a want come before the gate", () =>
@@ -58,6 +107,22 @@ internal static partial class Program
             ExpectFound("/a\u2028+?/", "x/A\u2028+?/x", true);
             ExpectFound("/a\u2029+?/", "x/A\u2029+?/x", true);
             ExpectFound("//", "a//b", true);
+        });
+
+        TestCase("pattern: a want that is a mark stands for null, and is no text", () =>
+        {
+            foreach (object want in new object[] { "__NULL__", "__UNDEF__", null, Absent.Mark })
+            {
+                foreach (object value in new object[] { null, Absent.Mark, "__NULL__" })
+                {
+                    ExpectFound(want, value, true);
+                }
+                foreach (object value in new object[] { "", "null", "a __null__ b", "a __undef__ b", 0.0, false })
+                {
+                    ExpectFound(want, value, false);
+                }
+            }
+            ExpectFound(null, "__UNDEF__", false);
         });
 
         TestCase("pattern: CheckPattern answers with null or one sentence", () =>

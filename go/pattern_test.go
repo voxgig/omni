@@ -20,7 +20,7 @@ const LAZY = OUTSIDE + "a lazy quantifier (the greedy one matches the same texts
 func expectfound(t *testing.T, want any, base any, expected bool) {
 	t.Helper()
 	if got := omni.MatchVal(want, base); expected != got {
-		t.Errorf("MatchVal(%q, %q) = %v, expected %v", want, base, got, expected)
+		t.Errorf("MatchVal(%#v, %#v) = %v, expected %v", want, base, got, expected)
 	}
 }
 
@@ -35,8 +35,9 @@ func expectgate(t *testing.T, source string, expected string) {
 	}
 }
 
-// Each text is its bytes, and each want is found in it or not once the text
-// is read as the units of UTF-16, an ill-formed run as one U+FFFD.
+// Each text is its bytes. A pattern is found in it or not once it is read as
+// the units of UTF-16, an ill-formed run as one U+FFFD. A want that is a text
+// is searched for by its bytes.
 var UTF8ROWS = []struct {
 	text  string
 	want  string
@@ -94,6 +95,10 @@ var UTF8ROWS = []struct {
 	{"\x41\xFF\x42", `b`, true},
 	{"\xC3", `a`, false},
 	{"\xF0\x9F\x98", `x`, false},
+	{"\xC3\x41", `a`, true},
+	{"\x41\xFF\x42", "\xFFb", true},
+	{"\xE2\x82", "\uFFFD", false},
+	{"\xFF", "\xFE", false},
 }
 
 func TestPattern(t *testing.T) {
@@ -112,6 +117,18 @@ func TestPattern(t *testing.T) {
 		expectfound(t, "/a\u2028+?/", "x/A\u2028+?/x", true)
 		expectfound(t, "/a\u2029+?/", "x/A\u2029+?/x", true)
 		expectfound(t, "//", "a//b", true)
+	})
+
+	t.Run("a want that is a mark stands for null, and is no text", func(t *testing.T) {
+		for _, want := range []any{omni.NULLMARK, omni.UNDEFMARK, nil, omni.ABSENT} {
+			for _, base := range []any{nil, omni.ABSENT, omni.NULLMARK} {
+				expectfound(t, want, base, true)
+			}
+			for _, base := range []any{"", "null", "a __null__ b", "a __undef__ b", 0.0, false} {
+				expectfound(t, want, base, false)
+			}
+		}
+		expectfound(t, nil, omni.UNDEFMARK, false)
 	})
 
 	t.Run("CheckPattern answers with nothing or one sentence", func(t *testing.T) {
