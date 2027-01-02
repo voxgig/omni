@@ -384,11 +384,13 @@ The rest:
   `@voxgig/omni-js` on npm, `github.com/voxgig/omni/go` as a Go module,
   and a `<port>/vX.Y.Z` tag for the other ports that release. `Omni` is
   the name of the Vale vocabulary directory, and nothing else.
-- **canonical** — `typescript/src/Runner.ts` and `typescript/src/Util.ts`.
+- **canonical** — `typescript/src/Runner.ts`, `typescript/src/Util.ts`,
+  and `typescript/src/Pattern.ts`.
   Every other language is a **port** of them. Never "reference
   implementation"; the corpus is the reference.
-- **the corpus** — `spec/fib.aon` and the `spec/fib.json` compiled from
-  it. It is the **contract**: a port that disagrees with it is wrong. A
+- **the corpus** — `spec/fib.aon` and `spec/ext.aon`, with the
+  `spec/fib.json` and `spec/ext.json` compiled from them. It is the
+  **contract**: a port that disagrees with it is wrong. A
   **spec** is any JSON file in the format, yours included; the corpus is
   omni's own. Never "the test suite" for either, which is a port's own
   harness.

@@ -1,0 +1,172 @@
+// What the corpus cannot hold about a /pattern/ want: how MatchVal raises
+// for a source outside the subset, half of a character past the BMP, the
+// edges of a count, and the order of a map built in code.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Voxgig.Omni;
+
+internal static partial class Program
+{
+    private const string OUTSIDE = "pattern outside the subset: ";
+    private const string LAZY = OUTSIDE + "a lazy quantifier (the greedy one matches the same texts) at 2: /a+?/";
+    private const string HALF = OUTSIDE + "half of a character past the BMP at ";
+
+    private const string HIGH = "\ud83d";
+    private const string LOW = "\ude00";
+
+    private static string Shown(string text) =>
+        null == text ? "null" : text.Length <= 80 ? text : text.Substring(0, 80) + "...";
+
+    private static void ExpectFound(object want, object text, bool expected)
+    {
+        if (expected != Runner.MatchVal(want, text))
+        {
+            throw new InvalidOperationException("omni: expected MatchVal(" + Shown(Util.JsonStr(want)) + ", " +
+                Shown(Util.JsonStr(text)) + ") to be " + (expected ? "true" : "false"));
+        }
+    }
+
+    private static void ExpectGate(string source, string expected)
+    {
+        string got = Runner.CheckPattern(source);
+        if (expected != got)
+        {
+            throw new InvalidOperationException("omni: CheckPattern(" + Shown(source) + ") gave: " + Shown(got));
+        }
+    }
+
+    private static string Nest(string open, int depth) =>
+        string.Concat(Enumerable.Repeat(open, depth)) + "a" + new string(')', depth);
+
+    private static void PatternSuite()
+    {
+        TestCase("pattern: MatchVal raises on a pattern outside the subset", () =>
+        {
+            RefusesWith(() => Runner.MatchVal("/a+?/", "aa"), "omni: " + LAZY);
+            RefusesWith(() => Runner.MatchVal("/a{,3}/", "a{,3}"),
+                "omni: " + OUTSIDE + @"a { that opens no count (write \{) at 1: /a{,3}/");
+        });
+
+        TestCase("pattern: equality and the form of a want come before the gate", () =>
+        {
+            ExpectFound("/a+?/", "/a+?/", true);
+            ExpectFound("a+?", "xA+?x", true);
+            ExpectFound("/a\n+?/", "x/A\n+?/x", true);
+            ExpectFound("/a\r+?/", "x/A\r+?/x", true);
+            ExpectFound("/a\u2028+?/", "x/A\u2028+?/x", true);
+            ExpectFound("/a\u2029+?/", "x/A\u2029+?/x", true);
+            ExpectFound("//", "a//b", true);
+        });
+
+        TestCase("pattern: CheckPattern answers with null or one sentence", () =>
+        {
+            ExpectGate("a+", null);
+            ExpectGate("a+?", LAZY);
+            ExpectGate("", OUTSIDE + "an empty pattern at 0: //");
+        });
+
+        TestCase("pattern: half of a character past the BMP is outside, wherever it stands", () =>
+        {
+            ExpectGate(HIGH, HALF + "0: /" + HIGH + "/");
+            ExpectGate(LOW, HALF + "0: /" + LOW + "/");
+            ExpectGate("a" + LOW, HALF + "1: /a" + LOW + "/");
+            ExpectGate(LOW + HIGH, HALF + "0: /" + LOW + HIGH + "/");
+            ExpectGate("\\" + HIGH, HALF + "1: /\\" + HIGH + "/");
+            ExpectGate("[" + HIGH + "]", HALF + "1: /[" + HIGH + "]/");
+            ExpectGate("a" + HIGH + "+", HALF + "1: /a" + HIGH + "+/");
+            ExpectGate(@"\ud83d", HALF + @"0: /\ud83d/");
+            ExpectGate(@"\ud83d\ude00", HALF + @"0: /\ud83d\ude00/");
+
+            ExpectGate("(?:" + HIGH + LOW + ")+", null);
+            ExpectGate(HIGH + LOW + "+", OUTSIDE +
+                "a quantifier on a character past the BMP (group it) at 2: /" + HIGH + LOW + "+/");
+            ExpectGate("[" + HIGH + LOW + "]", OUTSIDE +
+                "a character past the BMP in a class at 1: /[" + HIGH + LOW + "]/");
+            ExpectGate("a\\" + HIGH + LOW, OUTSIDE + "the escape \\" + HIGH + LOW + " at 1: /a\\" + HIGH + LOW + "/");
+        });
+
+        TestCase("pattern: half of a character past the BMP in a text is a unit like any other", () =>
+        {
+            var rows = new (string Want, string Text, bool Found)[]
+            {
+                ("/^.$/", HIGH, true), ("/^.$/", LOW, true), ("/^..$/", HIGH + LOW, true),
+                ("/^.$/", HIGH + LOW, false), ("/^..$/", LOW + HIGH, true), ("/^[^a]$/", HIGH, true),
+                (@"/^\W$/", LOW, true), (@"/^\w$/", LOW, false), (@"/^\S$/", HIGH, true),
+                ("/a.b/", "a" + HIGH + "b", true), ("/^a.b$/", "a" + HIGH + LOW + "b", false),
+                (@"/\bx/", HIGH + "x", true), (@"/^\D\D$/", LOW + LOW, true), ("x", HIGH + "X" + LOW, true),
+                (HIGH, HIGH, true), (HIGH, "a" + HIGH + "b", true),
+            };
+            foreach (var row in rows)
+            {
+                ExpectFound(row.Want, row.Text, row.Found);
+            }
+            RefusesWith(() => Runner.MatchVal("/" + HIGH + "/", "a" + HIGH), "omni: " + HALF + "0: /" + HIGH + "/");
+        });
+
+        TestCase("pattern: a count and a nesting are held at their bounds, whatever the digits", () =>
+        {
+            foreach (string source in new[]
+            {
+                "a{0999}", "a{1000}", "a{0,1000}", "a{1000,}", "((a{10}){10}){10}", "(a{0}){1000}",
+                "(a{1000}){0}", "(a?){1000}", "(a{1000})*", @"\xff", @"\uffff", @"\u0000", @"[\x00-\uffff]",
+                @"\ud7ff\ue000",
+            })
+            {
+                ExpectGate(source, null);
+            }
+            foreach (string source in new[]
+            {
+                "a{1001}", "a{01000}", "a{1000,1001}", "a{4294967297}", "a{18446744073709551617}",
+                "a{99999999999999999999}",
+            })
+            {
+                ExpectGate(source, OUTSIDE + "a count past 1000 at 1: /" + source + "/");
+            }
+            ExpectGate("a{2,1}", OUTSIDE + "a count out of order at 1: /a{2,1}/");
+            foreach (string source in new[] { "((a{10}){10}){11}", "(a{2}){501}" })
+            {
+                ExpectGate(source, OUTSIDE + "counts that multiply past 1000 at 0: /" + source + "/");
+            }
+
+            ExpectGate(Nest("(", 50), null);
+            ExpectGate(Nest("(?:", 50), null);
+            ExpectGate(Nest("(", 51), OUTSIDE + "groups nested past 50 at 50: /" + Nest("(", 51) + "/");
+
+            string many = new string('a', 70000);
+            ExpectGate(many + "b", null);
+            ExpectGate(many + "+?", OUTSIDE +
+                "a lazy quantifier (the greedy one matches the same texts) at 70001: /" + many + "+?/");
+        });
+
+        TestCase("pattern: a text of a thousand units, the empty text and a count at its bound are matched", () =>
+        {
+            string text = "a" + new string('x', 1000) + "b";
+            ExpectFound("/^a[^b]{1000}b$/", text, true);
+            ExpectFound("/^a[^b]{999}b$/", text, false);
+            ExpectFound("/^(?:ax*)+b$/", text, true);
+            ExpectFound("/^(?:x{10}){100}$/", new string('x', 1000), true);
+            ExpectFound("/^(?:x{10}){100}$/", new string('x', 999), false);
+            ExpectFound("/^$/", "", true);
+            ExpectFound("/a/", "", false);
+            ExpectFound(@"/^\x00\uffff$/", "\0\uffff", true);
+        });
+
+        TestCase("keys: JsonStr writes the keys of a map in the order of their code units", () =>
+        {
+            var map = new Dictionary<string, object>();
+            foreach (string key in new[] { "b", "a", "\uffee", HIGH + LOW, "10", "9", "\u00e9", "e\u0301", "Z" })
+            {
+                map[key] = 1.0;
+            }
+            string expected = "{\"10\":1,\"9\":1,\"Z\":1,\"a\":1,\"b\":1,\"e\u0301\":1,\"\u00e9\":1,\"" +
+                HIGH + LOW + "\":1,\"\uffee\":1}";
+            string got = Util.JsonStr(map);
+            if (expected != got)
+            {
+                throw new InvalidOperationException("omni: JsonStr wrote " + got);
+            }
+        });
+    }
+}

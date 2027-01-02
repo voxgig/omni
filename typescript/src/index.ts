@@ -19,6 +19,8 @@ export {
 
 export type { Flags, Provider, RunPack, RunSet, RunSetFlags, Runner, Subject } from './Runner'
 
+export { checkpattern } from './Pattern'
+
 export {
   clone,
   deepequal,

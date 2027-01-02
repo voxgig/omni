@@ -421,7 +421,7 @@ fn jsonstrseen(alloc: std.mem.Allocator, val: Maybe, up: ?*const Seen) error{Out
             while (it.next()) |field| {
                 try keys.append(alloc, field.key_ptr.*);
             }
-            std.mem.sort([]const u8, keys.items, {}, lessThanStr);
+            std.mem.sort([]const u8, keys.items, {}, keybefore);
 
             var out: std.ArrayList(u8) = .empty;
             try out.append(alloc, '{');
@@ -437,8 +437,21 @@ fn jsonstrseen(alloc: std.mem.Allocator, val: Maybe, up: ?*const Seen) error{Out
     };
 }
 
-fn lessThanStr(_: void, a: []const u8, b: []const u8) bool {
-    return .lt == std.mem.order(u8, a, b);
+// Is key `a` before key `b` by UTF-16 unit? In UTF-8 that is the order of the
+// bytes, but for a character past the BMP, which comes before one from U+E000
+// up.
+fn keybefore(_: void, a: []const u8, b: []const u8) bool {
+    const shared = @min(a.len, b.len);
+    var at: usize = 0;
+    while (at < shared and a[at] == b[at]) : (at += 1) {}
+    if (at == shared) {
+        return a.len < b.len;
+    }
+    return keyrank(a[at]) < keyrank(b[at]);
+}
+
+fn keyrank(byte: u8) u16 {
+    return if (0xee == byte or 0xef == byte) 0x100 | @as(u16, byte) else byte;
 }
 
 /// Strings verbatim, everything else as compact JSON.
@@ -717,10 +730,30 @@ pub fn errify(alloc: std.mem.Allocator, message: []const u8) !Json {
     return jmap(alloc, &.{ .{ "name", jstr("Error") }, .{ "message", jstr(message) } });
 }
 
-/// Match one leaf: /regex/ or case-insensitive substring for strings.
-pub fn matchval(alloc: std.mem.Allocator, check: Maybe, base: Maybe) !bool {
+/// Null when `source` is in the pattern subset, otherwise one sentence that
+/// says why not. The one error is the allocator's.
+pub fn checkpattern(alloc: std.mem.Allocator, source: []const u8) !?[]const u8 {
+    return regex.checkpattern(alloc, source);
+}
+
+// Is the want a pattern: a slash at both ends, and between them at least one
+// unit and no line end? Each of those is the same bytes wherever it stands in
+// a text, so the bytes answer for the units.
+fn ispattern(want: []const u8) bool {
+    if (3 > want.len or '/' != want[0] or '/' != want[want.len - 1]) {
+        return false;
+    }
+    const inner = want[1 .. want.len - 1];
+    return null == std.mem.indexOfAny(u8, inner, "\n\r") and
+        null == std.mem.indexOf(u8, inner, "\xe2\x80\xa8") and
+        null == std.mem.indexOf(u8, inner, "\xe2\x80\xa9");
+}
+
+// Whether the want is found in the value, or the gate's sentence for a want
+// that is a pattern outside the subset.
+fn matchleaf(alloc: std.mem.Allocator, check: Maybe, base: Maybe) error{OutOfMemory}!regex.Answer {
     if (deepequal(check, base)) {
-        return true;
+        return .{ .found = true };
     }
 
     var want = check;
@@ -732,33 +765,43 @@ pub fn matchval(alloc: std.mem.Allocator, check: Maybe, base: Maybe) !bool {
 
     if (isnone(want)) {
         if (isnone(base)) {
-            return true;
+            return .{ .found = true };
         }
         if (asstr(base)) |text| {
-            return std.mem.eql(u8, NULLMARK, text);
+            return .{ .found = std.mem.eql(u8, NULLMARK, text) };
         }
-        return false;
+        return .{ .found = false };
     }
 
     if (asstr(want)) |text| {
         // An empty want is not a wildcard: it matches only an empty string.
         if (0 == text.len) {
-            return if (asstr(base)) |basetext| 0 == basetext.len else false;
+            return .{ .found = if (asstr(base)) |basetext| 0 == basetext.len else false };
         }
 
         const basestr = try stringify(alloc, base);
 
-        if (2 < text.len and '/' == text[0] and '/' == text[text.len - 1]) {
-            return regex.find(alloc, text[1 .. text.len - 1], basestr);
+        if (ispattern(text)) {
+            return regex.match(alloc, text[1 .. text.len - 1], basestr);
         }
 
         const lowbase = try std.ascii.allocLowerString(alloc, basestr);
         const lowwant = try std.ascii.allocLowerString(alloc, text);
 
-        return null != std.mem.indexOf(u8, lowbase, lowwant);
+        return .{ .found = null != std.mem.indexOf(u8, lowbase, lowwant) };
     }
 
-    return deepequal(want, base);
+    return .{ .found = deepequal(want, base) };
+}
+
+/// Match one leaf: /pattern/ or case-insensitive substring for strings. The
+/// answer is no for a pattern outside the subset, which `checkpattern`
+/// explains.
+pub fn matchval(alloc: std.mem.Allocator, check: Maybe, base: Maybe) !bool {
+    return switch (try matchleaf(alloc, check, base)) {
+        .found => |hit| hit,
+        .outside => false,
+    };
 }
 
 /// Convert NULLMARK sentinels back into real nulls.
@@ -1274,7 +1317,12 @@ pub const RunPack = struct {
             istrue = entryerr.?.bool;
         }
 
-        if (istrue or try matchval(alloc, entryerr, jstr(message))) {
+        const hit = istrue or switch (try self.leaffound(label, index, entry, entryerr, jstr(message))) {
+            .hit => |found| found,
+            .failure => |failure| return failure,
+        };
+
+        if (hit) {
             const check = jget(entry, "match");
             if (!isnone(check)) {
                 const base = try jmap(alloc, &.{
@@ -1422,11 +1470,30 @@ pub const RunPack = struct {
             );
         }
 
-        if (try matchval(alloc, check, baseval)) {
-            return null;
+        switch (try self.leaffound(label, index, entry, check, baseval)) {
+            .hit => |hit| if (hit) return null,
+            .failure => |failure| return failure,
         }
 
         return try self.matchfail(label, index, entry, check, baseval, path);
+    }
+
+    const Found = union(enum) { hit: bool, failure: []const u8 };
+
+    // The runner's own use of a want: a pattern the gate refuses fails the
+    // entry, with the gate's sentence as the reason.
+    fn leaffound(
+        self: *const RunPack,
+        label: []const u8,
+        index: usize,
+        entry: Json,
+        check: Maybe,
+        base: Maybe,
+    ) error{OutOfMemory}!Found {
+        return switch (try matchleaf(self.alloc, check, base)) {
+            .found => |hit| .{ .hit = hit },
+            .outside => |said| .{ .failure = try self.fail(label, index, entry, said, null, null) },
+        };
     }
 
     // A "match failed" report at one path.

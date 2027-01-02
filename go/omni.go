@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"reflect"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -683,12 +682,16 @@ func handleerror(flags Flags, index int, entry map[string]any, err error, provid
 	entryerr, has := entry["err"]
 
 	if has && nil != entryerr {
-		istrue := false
-		if flag, is := entryerr.(bool); is && flag {
-			istrue = true
+		expected, _ := entryerr.(bool)
+		if !expected {
+			var refused error
+			expected, refused = found(flags, index, entry, entryerr, errmessage(err))
+			if nil != refused {
+				return refused
+			}
 		}
 
-		if istrue || MatchVal(entryerr, errmessage(err)) {
+		if expected {
 			if check, has := entry["match"]; has && nil != check {
 				base := map[string]any{
 					"in":  entry["in"],
@@ -778,7 +781,9 @@ func Match(flags Flags, index int, entry map[string]any, check any, base any) er
 			return val
 		}
 
-		if !MatchVal(val, baseval) {
+		if is, refused := found(flags, index, entry, val, baseval); nil != refused {
+			failure = refused
+		} else if !is {
 			failure = fail(flags, index, entry, "match failed at "+where,
 				strptr(Stringify(val)), strptr(Stringify(baseval)))
 		}
@@ -789,39 +794,69 @@ func Match(flags Flags, index int, entry map[string]any, check any, base any) er
 	return failure
 }
 
-// MatchVal matches one leaf: /regex/ or case-insensitive substring for
-// strings.
+// MatchVal matches one leaf: a /pattern/ or a case-insensitive substring for
+// strings. A pattern outside the subset is not found: CheckPattern says why.
 func MatchVal(check any, base any) bool {
+	is, _ := matchleaf(check, base)
+	return is
+}
+
+// CheckPattern is empty when the source of a /pattern/ is in the subset,
+// otherwise one sentence that says why not.
+func CheckPattern(source string) string {
+	_, refused := parsepattern(source)
+	return refused
+}
+
+// found is the runner's own use of a want: a pattern the gate refuses fails
+// the entry.
+func found(flags Flags, index int, entry map[string]any, check any, base any) (bool, error) {
+	is, refused := matchleaf(check, base)
+	if "" != refused {
+		return false, fail(flags, index, entry, refused, nil, nil)
+	}
+	return is, nil
+}
+
+// sourceof is the source of a want that is a pattern: what stands between
+// its slashes, a unit at least and no line end.
+func sourceof(want string) (string, bool) {
+	if len(want) < 3 || '/' != want[0] || '/' != want[len(want)-1] {
+		return "", false
+	}
+	source := want[1 : len(want)-1]
+	return source, !strings.ContainsAny(source, "\n\r\u2028\u2029")
+}
+
+// matchleaf reports whether the want is found in the value, or gives the
+// gate's sentence for a pattern outside the subset.
+func matchleaf(check any, base any) (bool, string) {
 	if DeepEqual(check, base) {
-		return true
+		return true, ""
 	}
 
 	want := check
 
 	if nil == want {
-		return nil == base || IsAbsent(base) || NULLMARK == base
+		return nil == base || IsAbsent(base) || NULLMARK == base, ""
 	}
 
 	if text, is := want.(string); is {
 		// An empty want would substring-match anything: reject it.
 		if "" == text {
-			return false
+			return false, ""
 		}
 
 		basestr := Stringify(base)
 
-		if strings.HasPrefix(text, "/") && strings.HasSuffix(text, "/") && 2 < len(text) {
-			pattern, err := regexp.Compile(text[1 : len(text)-1])
-			if nil != err {
-				return false
-			}
-			return pattern.MatchString(basestr)
+		if source, is := sourceof(text); is {
+			return findpattern(source, basestr)
 		}
 
-		return strings.Contains(strings.ToLower(basestr), strings.ToLower(text))
+		return strings.Contains(strings.ToLower(basestr), strings.ToLower(text)), ""
 	}
 
-	return DeepEqual(want, base)
+	return DeepEqual(want, base), ""
 }
 
 // NullModifier converts NULLMARK sentinels back into real nulls. Use as a

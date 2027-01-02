@@ -12,12 +12,14 @@
 #include <clocale>
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <functional>
 #include <iostream>
 #include <limits>
 #include <locale>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <stdexcept>
 #include <string>
@@ -32,6 +34,13 @@ namespace {
 std::string ONLY;
 int PASSCOUNT = 0;
 int FAILCOUNT = 0;
+int NOTRUNCOUNT = 0;
+size_t PATTERNCALLS = 0;
+
+// What a body throws when it cannot run here: the test is counted apart.
+struct NotRun {
+  std::string why;
+};
 
 // Find the shared spec directory by walking up from the working directory.
 std::string specfile(const std::string& name) {
@@ -108,6 +117,18 @@ std::shared_ptr<omni::Provider> fibprovider(double shift) {
     if ("fibinfo" == name) {
       return FIBINFO;
     }
+    if ("matchval" == name) {
+      return [](const std::vector<omni::Json>& args) {
+        PATTERNCALLS++;
+        return omni::Json::boolean(omni::matchval(args.at(0), args.at(1)));
+      };
+    }
+    if ("checkpattern" == name) {
+      return [](const std::vector<omni::Json>& args) {
+        PATTERNCALLS++;
+        return omni::Json::str(omni::checkpattern(args.at(0).strval).value_or(""));
+      };
+    }
     return nullptr;
   };
 
@@ -164,6 +185,9 @@ void testcase(const std::string& name, const std::function<void()>& body) {
     body();
     PASSCOUNT++;
     std::cout << "ok   - " << name << "\n";
+  } catch (const NotRun& notrun) {
+    NOTRUNCOUNT++;
+    std::cout << "skip - " << name << ": not run: " << notrun.why << "\n";
   } catch (const std::exception& err) {
     FAILCOUNT++;
     std::cout << "FAIL - " << name << "\n" << err.what() << "\n";
@@ -699,6 +723,291 @@ void extall() {
   refuses([&R] { R.runset(R.set("g"), FIB); }, R"(^omni: fib\[0\]: result mismatch)");
 }
 
+// ---- the pattern subset ----------------------------------------------
+
+const std::string OUTSIDE = "pattern outside the subset: ";
+const std::string LAZY = "a lazy quantifier (the greedy one matches the same texts)";
+const std::string NOCOUNT = "a { that opens no count (write \\{)";
+
+void require(bool held, const std::string& what) {
+  if (!held) {
+    throw std::runtime_error("omni: " + what);
+  }
+}
+
+bool matches(const std::string& want, const std::string& text) {
+  return omni::matchval(omni::Json::str(want), omni::Json::str(text));
+}
+
+std::string repeated(const std::string& part, size_t times) {
+  std::string out;
+  out.reserve(part.size() * times);
+  for (size_t turn = 0; turn < times; turn++) {
+    out += part;
+  }
+  return out;
+}
+
+// Require the gate to answer as wanted: its sentence, or nothing for a source
+// inside the subset.
+void gatesays(const std::string& source, const std::optional<std::string>& want) {
+  std::optional<std::string> got = omni::checkpattern(source);
+  if (got != want) {
+    throw std::runtime_error("omni: the gate said of " + source + ": " +
+                             (got ? *got : "nothing"));
+  }
+}
+
+// Run `body`, and require it to throw an OmniError with exactly `message`.
+void failswith(const std::function<void()>& body, const std::string& message) {
+  try {
+    body();
+  } catch (const omni::OmniError& err) {
+    if (message != err.what()) {
+      throw std::runtime_error(std::string("omni: another message: ") + err.what());
+    }
+    return;
+  }
+
+  throw std::runtime_error("omni: expected an OmniError: " + message);
+}
+
+size_t patternentries(const omni::Json& val) {
+  size_t count = 0;
+
+  if (val.ismap()) {
+    omni::Json fn = val.get("fn");
+    if (fn.isstr() && ("matchval" == fn.strval || "checkpattern" == fn.strval)) {
+      count++;
+    }
+    for (const auto& entry : val.mapval) {
+      count += patternentries(entry.second);
+    }
+  } else if (val.islist()) {
+    for (const auto& entry : val.listval) {
+      count += patternentries(entry);
+    }
+  }
+
+  return count;
+}
+
+// Every group of the section, as the spec names them, with no default subject.
+void extpattern() {
+  omni::Json spec = omni::loadspec(specfile("ext.json"));
+  omni::RunPack P = omni::makeRunner(spec, fibprovider(0)).runner("pattern");
+
+  PATTERNCALLS = 0;
+  for (const auto& group : P.spec.mapval) {
+    try {
+      P.runset(group.second);
+    } catch (const omni::OmniError& err) {
+      throw std::runtime_error("group " + group.first + ": " + err.what());
+    }
+  }
+
+  size_t entries = patternentries(spec);
+  require(0 < entries && entries == PATTERNCALLS,
+          std::to_string(entries) + " pattern entries, " + std::to_string(PATTERNCALLS) +
+              " subject calls");
+}
+
+void patternentryfails() {
+  omni::RunPack R = extrunner(v1({}, R"([{"in":-3,"err":"/index+?/"},)"
+                                     R"({"in":5,"out":5,"match":{"out":"/5{,2}/"}},)"
+                                     R"({"in":6,"out":8}])"));
+  const std::string lazy = "omni: fib[0]: " + OUTSIDE + LAZY + " at 6: /index+?/\n" +
+                           R"(  entry:    {"err":"/index+?/","in":-3,"out":"__NULL__"})";
+  const std::string count = "omni: fib[1]: " + OUTSIDE + NOCOUNT + " at 1: /5{,2}/\n" +
+                            R"(  entry:    {"in":5,"match":{"out":"/5{,2}/"},"out":5})";
+
+  omni::Flags flags;
+  flags.all = true;
+  failswith([&R, &flags] { R.runsetflags(R.set("g"), flags, FIB); },
+            "omni: fib: 2 of 3 entries failed\n" + lazy + "\n" + count);
+  failswith([&R] { R.runset(R.set("g"), FIB); }, lazy);
+}
+
+void patternrefused() {
+  failswith([] { matches("/a+?/", "aa"); }, "omni: " + OUTSIDE + LAZY + " at 2: /a+?/");
+  failswith([] { matches("/a{,3}/", "a{,3}"); }, "omni: " + OUTSIDE + NOCOUNT + " at 1: /a{,3}/");
+}
+
+void patternform() {
+  require(matches("/a+?/", "/a+?/"), "a want equal to the value must be found");
+  require(matches("a+?", "xA+?x"), "a want with no slashes is a text");
+  require(matches("/a\n+?/", "x/A\n+?/x"), "a want with a line feed between its slashes is a text");
+  require(matches("/a\r+?/", "x/A\r+?/x"),
+          "a want with a carriage return between its slashes is a text");
+  require(matches("/a\xE2\x80\xA8+?/", "x/A\xE2\x80\xA8+?/x"),
+          "a want with U+2028 between its slashes is a text");
+  require(matches("/a\xE2\x80\xA9+?/", "x/A\xE2\x80\xA9+?/x"),
+          "a want with U+2029 between its slashes is a text");
+  require(matches("//", "a//b"), "two slashes are a text");
+}
+
+void patterngate() {
+  gatesays("a+", std::nullopt);
+  gatesays("a+?", OUTSIDE + LAZY + " at 2: /a+?/");
+  gatesays("a{,3}", OUTSIDE + NOCOUNT + " at 1: /a{,3}/");
+  gatesays("", OUTSIDE + "an empty pattern at 0: //");
+  require(matches("/a+/", "caab"), "/a+/ must match caab");
+}
+
+// Each text is its bytes, and each want says what units it is read as: an
+// ill-formed run is one U+FFFD, and the byte that ended it is read again.
+void patternbytes() {
+  struct Row {
+    const char* text;
+    const char* want;
+    bool found;
+  };
+  const std::vector<Row> rows = {
+      {"\x41", "/^\\u0041$/", true},
+      {"\x7F", "/^\\u007f$/", true},
+      {"\xC2\x80", "/^\\u0080$/", true},
+      {"\xC3\xA9", "/^\\u00e9$/", true},
+      {"\xDF\xBF", "/^\\u07ff$/", true},
+      {"\xE0\xA0\x80", "/^\\u0800$/", true},
+      {"\xE4\xB8\xAD", "/^\\u4e2d$/", true},
+      {"\xED\x9F\xBF", "/^\\ud7ff$/", true},
+      {"\xEE\x80\x80", "/^\\ue000$/", true},
+      {"\xEF\xBF\xBD", "/^\\ufffd$/", true},
+      {"\xEF\xBF\xBF", "/^\\uffff$/", true},
+      {"\xF0\x90\x80\x80", "/^\xF0\x90\x80\x80$/", true},
+      {"\xF0\x9F\x98\x80", "/^\xF0\x9F\x98\x80$/", true},
+      {"\xF4\x8F\xBF\xBF", "/^\xF4\x8F\xBF\xBF$/", true},
+      {"\xEF\xBB\xBF\x41", "/^\\ufeff\\u0041$/", true},
+      {"\x80", "/^\\ufffd$/", true},
+      {"\xBF", "/^\\ufffd$/", true},
+      {"\xC3", "/^\\ufffd$/", true},
+      {"\xC3\x41", "/^\\ufffd\\u0041$/", true},
+      {"\xE2\x82", "/^\\ufffd$/", true},
+      {"\xE2\x82\x41", "/^\\ufffd\\u0041$/", true},
+      {"\xF0\x9F\x98", "/^\\ufffd$/", true},
+      {"\xF0\x9F\x41", "/^\\ufffd\\u0041$/", true},
+      {"\xC0\x80", "/^\\ufffd\\ufffd$/", true},
+      {"\xC1\xBF", "/^\\ufffd\\ufffd$/", true},
+      {"\xE0\x80\x80", "/^\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xE0\x9F\xBF", "/^\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xF0\x80\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xF0\x8F\xBF\xBF", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xED\xA0\x80", "/^\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xED\xBF\xBF", "/^\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xED\xA0\xBD\xED\xB8\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xF4\x90\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xF5\x80\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xF8\x88\x80\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd$/", true},
+      {"\xFE", "/^\\ufffd$/", true},
+      {"\xFF", "/^\\ufffd$/", true},
+      {"\x41\xFF\x42", "/^\\u0041\\ufffd\\u0042$/", true},
+      {"\x61\xF1\x80\x80\xE1\x80\xC2\x62\x80\x63\x80\xBF\x64",
+       "/^\\u0061\\ufffd\\ufffd\\ufffd\\u0062\\ufffd\\u0063\\ufffd\\ufffd\\u0064$/", true},
+      {"\xC3", "/^\\u00c3$/", false},
+      {"\xC3", "/^$/", false},
+      {"\xC3", "/^\\ufffd\\ufffd$/", false},
+      {"\xE2\x82", "/^\\ufffd\\ufffd$/", false},
+      {"\xF0\x9F\x98", "/^\\ufffd\\ufffd\\ufffd$/", false},
+      {"\xED\xA0\x80", "/^\\ufffd$/", false},
+      {"\xED\xA0\x80", "/^.$/", false},
+      {"\xF0\x9F\x98\x80", "/^.$/", false},
+      {"\xEF\xBB\xBF\x41", "/^A$/", false},
+      {"\x41\xFF\x42", "/^AB$/", false},
+      {"\x41\xFF\x42", "b", true},
+      {"\xC3", "a", false},
+      {"\xF0\x9F\x98", "x", false},
+  };
+
+  for (const Row& row : rows) {
+    require(row.found == matches(row.want, row.text),
+            std::string(row.want) + (row.found ? " must match " : " must not match ") +
+                omni::jsonstr(omni::Json::str(row.text)));
+  }
+}
+
+// A matcher that recurses on the text, or tries each way in turn, does not
+// end here: the text is read once, whatever the pattern.
+void patternlongtext() {
+  const std::vector<std::pair<std::string, bool>> rows = {
+      {"/^a.*b$/", true},     {"/(a|x)*b/", true}, {"/^[^b]*b$/", true},
+      {"/^(ax*)+b$/", true},  {"/^a(x|y)*b$/", true}, {"/\\d/", false},
+      {"/^a[\\s\\S]*b$/", true}, {"/^a.*c$/", false},
+  };
+  const double bound = 30.0;
+  const std::string text = "a" + repeated("x", 1000000) + "b";
+
+  const std::clock_t started = std::clock();
+  for (const auto& row : rows) {
+    require(row.second == matches(row.first, text),
+            row.first + (row.second ? " must match" : " must not match") + " the long text");
+  }
+  const double took = static_cast<double>(std::clock() - started) / CLOCKS_PER_SEC;
+
+  require(took <= bound, "the long text took longer than its bound");
+}
+
+void patternedges() {
+  for (const std::string source :
+       {"a{0999}", "a{1000}", "a{0,1000}", "a{1000,}", "((a{10}){10}){10}", "(a{0}){1000}",
+        "(a{1000}){0}", "(a?){1000}", "(a{1000})*", "\\xff", "\\uffff", "\\u0000",
+        "[\\x00-\\uffff]", "\\ud7ff\\ue000"}) {
+    gatesays(source, std::nullopt);
+  }
+
+  const std::vector<std::pair<std::string, std::string>> refused = {
+      {"a{1001}", "a count past 1000 at 1"},
+      {"a{01000}", "a count past 1000 at 1"},
+      {"a{1000,1001}", "a count past 1000 at 1"},
+      {"a{4294967297}", "a count past 1000 at 1"},
+      {"a{18446744073709551617}", "a count past 1000 at 1"},
+      {"a{99999999999999999999}", "a count past 1000 at 1"},
+      {"a{2,1}", "a count out of order at 1"},
+      {"((a{10}){10}){11}", "counts that multiply past 1000 at 0"},
+      {"(a{2}){501}", "counts that multiply past 1000 at 0"},
+  };
+  for (const auto& row : refused) {
+    gatesays(row.first, OUTSIDE + row.second + ": /" + row.first + "/");
+  }
+
+  const std::string deep = repeated("(", 51) + "a" + repeated(")", 51);
+  const std::string many = repeated("a", 70000) + "+?";
+  gatesays(repeated("(", 50) + "a" + repeated(")", 50), std::nullopt);
+  gatesays(repeated("(?:", 50) + "a" + repeated(")", 50), std::nullopt);
+  gatesays(deep, OUTSIDE + "groups nested past 50 at 50: /" + deep + "/");
+  gatesays(repeated("a", 70000) + "b", std::nullopt);
+  gatesays(many, OUTSIDE + LAZY + " at 70001: /" + many + "/");
+
+  const std::string text = "a" + repeated("x", 1000) + "b";
+  require(matches("/^a[^b]{1000}b$/", text), "/^a[^b]{1000}b$/ must match a, a thousand x, b");
+  require(!matches("/^a[^b]{999}b$/", text), "/^a[^b]{999}b$/ must not match a, a thousand x, b");
+  require(matches("/^(?:ax*)+b$/", text), "/^(?:ax*)+b$/ must match a, a thousand x, b");
+
+  // A std::string holds U+0000, so it is a character like any other here.
+  const std::string nul("a\0b", 3);
+  const std::string lazy = std::string("a\0+?", 4);
+  gatesays(nul, std::nullopt);
+  gatesays(lazy, OUTSIDE + LAZY + " at 3: /" + lazy + "/");
+  require(matches("/^a\\x00b$/", nul), "/^a\\x00b$/ must match a, U+0000, b");
+  require(matches("/^" + nul + "$/", nul), "a source that holds U+0000 must match it");
+  require(matches("/^a.b$/", nul), "/^a.b$/ must match a, U+0000, b");
+  require(!matches("/^a[^\\x00]b$/", nul), "/^a[^\\x00]b$/ must not match a, U+0000, b");
+}
+
+// A map built here, since the corpus reaches the reader with its keys already
+// in order.
+void keyorder() {
+  omni::Json map = omni::Json::map();
+  for (const char* key : {"b", "a", "\xEF\xBF\xAE", "\xF0\x9F\x98\x80", "10", "9", "\xC3\xA9",
+                          "e\xCC\x81", "Z"}) {
+    map.set(key, omni::Json::num(1));
+  }
+
+  const std::string want = "{\"10\":1,\"9\":1,\"Z\":1,\"a\":1,\"b\":1,\"e\xCC\x81\":1,"
+                           "\"\xC3\xA9\":1,\"\xF0\x9F\x98\x80\":1,\"\xEF\xBF\xAE\":1}";
+  std::string got = omni::jsonstr(map);
+  require(want == got, "the keys were written as " + got);
+}
+
 }  // namespace
 
 void unicodepair() {
@@ -764,29 +1073,49 @@ void localepoint() {
   }
 }
 
-// A std::regex is made with the global C++ locale, which setlocale leaves as
-// it is. tools/comma_locale.sh names one of one byte a character.
+// tools/comma_locale.sh names a locale of one byte a character, where the C
+// library calls the byte E9 a letter. A pattern asks no locale what a letter
+// is, and the text fold lowers A to Z alone.
 void patternlocale() {
+  const char* bytelocale = std::getenv("OMNI_BYTE_LOCALE");
+  if (nullptr == bytelocale || '\0' == *bytelocale) {
+    throw NotRun{"OMNI_BYTE_LOCALE names no such locale"};
+  }
+
   // Setting the global locale sets the C one too, which this run has adopted.
   std::string adopted = std::setlocale(LC_ALL, nullptr);
-  std::locale was = std::locale::global(std::locale(std::getenv("OMNI_BYTE_LOCALE")));
+  std::locale was = std::locale::global(std::locale(bytelocale));
   std::string failed;
   for (const auto& entry : std::vector<std::tuple<std::string, std::string, bool>>{
-           {"/^\\w$/", "\xe9", false},       {"/^\\W$/", "\xe9", true},
-           {"/^[\\w]$/", "\xdd", false},     {"/a\\b/", "a\xe9", true},
-           {"/^[[:alpha:]]$/", "\xe9", false}, {"/^[a-z]+: -3$/", "negative index: -3", false},
-           {"/^[a-z ]+: -3$/", "negative index: -3", true}}) {
+           {"/^\\w$/", "\xe9", false},   {"/^\\W$/", "\xe9", true},
+           {"/^[\\w]$/", "\xdd", false}, {"/a\\b/", "a\xe9", true},
+           {"/^[a-z]+: -3$/", "negative index: -3", false},
+           {"/^[a-z ]+: -3$/", "negative index: -3", true},
+           {"INDEX", "negative index: -3", true}}) {
     if (std::get<2>(entry) != omni::matchval(omni::Json::str(std::get<0>(entry)),
                                              omni::Json::str(std::get<1>(entry)))) {
       failed += " " + std::get<0>(entry);
     }
   }
+
+  // A POSIX class is no part of the subset, and is refused by name.
+  const std::string posix = "/^[[:alpha:]]$/";
+  try {
+    omni::matchval(omni::Json::str(posix), omni::Json::str("\xe9"));
+    failed += " " + posix;
+  } catch (const omni::OmniError& err) {
+    if ("omni: pattern outside the subset: a [ in a class (write \\[) at 2: " + posix !=
+        err.what()) {
+      failed += " " + posix;
+    }
+  }
+
   std::locale::global(was);
   if (nullptr == std::setlocale(LC_ALL, adopted.c_str())) {
     throw std::runtime_error("omni: the run's locale was not put back: " + adopted);
   }
   if (!failed.empty()) {
-    throw std::runtime_error("omni: in " + std::string(std::getenv("OMNI_BYTE_LOCALE")) +
+    throw std::runtime_error("omni: in " + std::string(bytelocale) +
                              " a pattern answered otherwise:" + failed);
   }
 }
@@ -943,10 +1272,7 @@ int main(int argc, char** argv) {
   if (nullptr != std::getenv("OMNI_DECIMAL_POINT")) {
     testcase("locale: the decimal point is the one this run asks for", localepoint);
   }
-  const char* bytelocale = std::getenv("OMNI_BYTE_LOCALE");
-  if (nullptr != bytelocale && '\0' != *bytelocale) {
-    testcase("locale: a pattern's classes are the same in every locale", patternlocale);
-  }
+  testcase("locale: a pattern's classes are the same in every locale", patternlocale);
   testcase("numstr: a number's text is JavaScript's, in any locale", numberwritten);
   testcase("parse: a number is read with '.', in any locale", numberread);
   testcase("parse: a number is spelled as JSON spells it", numbergrammar);
@@ -973,7 +1299,24 @@ int main(int argc, char** argv) {
   testcase("a wait is found by an id the entry owns, never an inherited one", extownid);
   testcase("all reports every failure at once", extall);
 
-  std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed\n";
+  testcase("ext pattern", extpattern);
+  testcase("an entry whose want is a pattern outside the subset fails with the gate's sentence",
+           patternentryfails);
+  testcase("pattern: matchval refuses a pattern outside the subset with the gate's sentence",
+           patternrefused);
+  testcase("pattern: equality and the form of a want come before the gate", patternform);
+  testcase("pattern: checkpattern answers with nothing or one sentence", patterngate);
+  testcase("pattern: a text held as bytes is read as UTF-16 units", patternbytes);
+  testcase("pattern: a long text is read in one pass", patternlongtext);
+  testcase("pattern: a count and a nesting are held at their bounds whatever the digits",
+           patternedges);
+  testcase("jsonstr: the keys of a map are written in the order of their code units", keyorder);
+
+  std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed";
+  if (0 < NOTRUNCOUNT) {
+    std::cout << ", " << NOTRUNCOUNT << " not run";
+  }
+  std::cout << "\n";
 
   return 0 == FAILCOUNT ? 0 : 1;
 }

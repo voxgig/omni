@@ -41,18 +41,28 @@ release once at the end.
 |---|---|
 | `src/omni.h` | the public API |
 | `src/runner.c` | the runner |
-| `src/util.c` | clone, deep equality, path lookup, walk, regex bridge |
+| `src/util.c` | clone, deep equality, path lookup, walk, and the pattern subset: its gate, `omni_checkpattern`, and the engine that matches a pattern |
 | `src/json.c` | the pool allocator, JSON value model, parser and printer |
 | `test/fib.c` | the system under test |
 | `test/run.c` | the shared conformance suite |
 
 ## Notes
 
-- C99 plus POSIX.1-2008: `<regex.h>`, and `newlocale` and `uselocale` from
-  `<locale.h>`. No third-party libraries.
-- Patterns are POSIX ERE. `\d`, `\w`, `\s` and their negations are
-  translated to POSIX classes first; lookaround and lazy quantifiers are
-  not available.
+- The library is C99 and its standard library alone. No third-party
+  libraries.
+- A `/pattern/` want is matched by the port's own engine, after
+  `omni_checkpattern` has taken its source. The engine reads the pattern
+  and the text as UTF-16 units, as a `RegExp` with no flag does: a
+  character past ASCII is its one or two units, not its bytes. It reads a
+  text once, from left to right, holding the set of steps the pattern
+  could be at, with no recursion on the text and no backtracking. A
+  source outside the subset is refused with one sentence:
+  `omni_matchval` answers no, and the runner fails the entry with the
+  sentence. The subset is in `DOCS.md`, section 2.8.
+- A text that is not UTF-8 is read by the rule of the WHATWG decoder: a
+  run of bytes that is no character is one U+FFFD, and the byte that
+  ended the run is read again. A byte order mark is a character and is
+  kept.
 - There is no `OmniError` type - failures are messages. This is the one
   documented parity exemption (see `tools/check_parity.py`).
 - `OMNI_ABSENT` is a value type, so "absent" and "null" are distinct.
@@ -61,10 +71,10 @@ release once at the end.
   other UTF-8 ports; see `DOCS.md`, per-port variance.
 - A number is read and written with `.`, in the fewest digits that read
   back, whatever the process's locale, and a text `err` expectation
-  ignores the case of ASCII letters only. A pattern is compiled and run
-  in the `C` locale, set for the calling thread alone and put back after,
-  so it matches the same text whatever the process's locale. A character
-  past ASCII is matched as its bytes: `.` and a negated class take one
-  byte of it, where the canonical takes the character. `make test` runs
-  the suite a second time in a locale with a decimal comma, which
-  `tools/comma_locale.sh` builds where the system has none.
+  ignores the case of ASCII letters only. A pattern matches the same text
+  whatever the process's locale, and the engine leaves the locale alone.
+  `make test` runs the suite a second time in a locale with a decimal
+  comma, which `tools/comma_locale.sh` builds where the system has none.
+- `omni_jsonstr` writes the keys of a map in the order of their UTF-16
+  units, as the canonical does, which puts a key past the BMP before one
+  from U+E000 up.

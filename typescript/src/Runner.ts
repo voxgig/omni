@@ -17,6 +17,8 @@ import {
   walk,
 } from './Util'
 
+import { checkpattern } from './Pattern'
+
 export type Subject = (...args: Json[]) => any
 
 export type Flags = {
@@ -483,7 +485,7 @@ function handleerror(
   const entryerr = entry.err
 
   if (null != entryerr) {
-    if (true === entryerr || matchval(entryerr, errmessage(err))) {
+    if (true === entryerr || found(flags, index, entry, entryerr, errmessage(err))) {
       if (null != entry.match) {
         match(flags, index, entry, entry.match, {
           in: entry.in,
@@ -555,7 +557,7 @@ function match(flags: Flags, index: number, entry: Json, check: Json, base: Json
         throw fail(flags, index, entry, 'match failed at ' + at(path), stringify(val), 'absent')
       }
 
-      if (!matchval(val, baseval)) {
+      if (!found(flags, index, entry, val, baseval)) {
         throw fail(flags, index, entry, 'match failed at ' + at(path), stringify(val), stringify(baseval))
       }
     }
@@ -568,6 +570,25 @@ function match(flags: Flags, index: number, entry: Json, check: Json, base: Json
 // Match one leaf. Strings are matched as /regex/ or as a case-insensitive
 // substring, which is what makes error-message expectations portable.
 function matchval(check: Json, base: Json): boolean {
+  const verdict = matchleaf(check, base)
+  if ('string' === typeof verdict) {
+    throw new OmniError('omni: ' + verdict)
+  }
+  return verdict
+}
+
+// The runner's own use of a want: a pattern the gate refuses fails the entry.
+function found(flags: Flags, index: number, entry: Json, check: Json, base: Json): boolean {
+  const verdict = matchleaf(check, base)
+  if ('string' === typeof verdict) {
+    throw fail(flags, index, entry, verdict)
+  }
+  return verdict
+}
+
+// Whether the want is found in the value, or the gate's sentence for a
+// pattern outside the subset.
+function matchleaf(check: Json, base: Json): boolean | string {
   if (check === base) {
     return true
   }
@@ -592,7 +613,7 @@ function matchval(check: Json, base: Json): boolean {
 
     const rem = want.match(/^\/(.+)\/$/)
     if (rem) {
-      return new RegExp(rem[1]).test(basestr)
+      return checkpattern(rem[1]) ?? new RegExp(rem[1]).test(basestr)
     }
 
     return basestr.toLowerCase().includes(want.toLowerCase())

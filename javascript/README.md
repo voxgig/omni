@@ -54,7 +54,19 @@ suite, struct's own corpus, omni's runner.
 |---|---|
 | `src/runner.js` | the runner |
 | `src/util.js` | clone, deep equality, path lookup, walk, stringify |
+| `src/pattern.js` | the gate of the pattern subset: `checkpattern` |
 | `src/index.js` | the public API |
 | `compat/struct.js` | drop-in replacement for struct's runner |
 | `test/fib.js` | the system under test |
 | `test/fib.test.js` | the shared conformance suite |
+
+`src/runner.js` requires `src/pattern.js`, so a consumer that copies this
+port's files takes that file too.
+
+## Notes
+
+- A `/pattern/` want is matched by `RegExp` with no flag, after
+  `checkpattern` has taken its source, as in the canonical. A source
+  outside the subset is refused with one sentence: `matchval` throws it in
+  an `OmniError`, and the runner fails the entry with it. The subset is in
+  `DOCS.md`, section 2.8.

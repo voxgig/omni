@@ -439,6 +439,26 @@ static void buf_quote(omni_buf *buf, const char *text) {
   buf_addchar(buf, '"');
 }
 
+/* Key `a` against key `b` by UTF-16 unit, read off the bytes of their
+ * UTF-8: a character from U+E000 up, which EE or EF starts, comes after
+ * every character past the BMP, which F0 to F4 start. */
+static int jsonstr_keycmp(const char *a, const char *b) {
+  unsigned int x;
+  unsigned int y;
+
+  while ('\0' != *a && *a == *b) {
+    a++;
+    b++;
+  }
+
+  x = (unsigned char)*a;
+  y = (unsigned char)*b;
+  x += (0xee == x || 0xef == x) ? 0x100 : 0;
+  y += (0xee == y || 0xef == y) ? 0x100 : 0;
+
+  return (x > y) - (x < y);
+}
+
 /* The ancestors of the value being rendered, innermost first. A map or
  * list pointer can reach itself, so a node already on this chain renders
  * as "[Circular]", while a node shared by two siblings renders in full. */
@@ -501,7 +521,7 @@ static void jsonstr_val(omni_buf *buf, const omni_json *val, const jsonstr_seen 
       for (index = 1; index < val->maplen; index++) {
         size_t hold = order[index];
         inner = index;
-        while (0 < inner && 0 < strcmp(val->keys[order[inner - 1]], val->keys[hold])) {
+        while (0 < inner && 0 < jsonstr_keycmp(val->keys[order[inner - 1]], val->keys[hold])) {
           order[inner] = order[inner - 1];
           inner--;
         }

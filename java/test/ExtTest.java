@@ -12,6 +12,7 @@ import com.voxgig.omni.Runner.Subject;
 import com.voxgig.omni.Util;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -38,12 +39,49 @@ public final class ExtTest {
             ((Number) args[1]).doubleValue() + shift, ((Number) args[2]).doubleValue() + shift);
       };
 
+  // The pattern pins reach matchval and checkpattern through these subjects,
+  // which count their calls so that the suite can tell a skipped entry.
+  private static int patterncalls = 0;
+
+  static final Subject MATCHVAL =
+      args -> {
+        patterncalls++;
+        return Runner.matchval(args[0], args[1]);
+      };
+
+  static final Subject CHECKPATTERN =
+      args -> {
+        patterncalls++;
+        String sentence = Runner.checkpattern((String) args[0]);
+        return null == sentence ? "" : sentence;
+      };
+
+  static int patternentries(Object val) {
+    int count = 0;
+    if (val instanceof Map) {
+      Object fn = ((Map<?, ?>) val).get("fn");
+      if ("matchval".equals(fn) || "checkpattern".equals(fn)) {
+        count++;
+      }
+      for (Object kid : ((Map<?, ?>) val).values()) {
+        count += patternentries(kid);
+      }
+    } else if (val instanceof List) {
+      for (Object kid : (List<?>) val) {
+        count += patternentries(kid);
+      }
+    }
+    return count;
+  }
+
   static Provider fibprovider() {
     Map<String, Subject> subjects = new LinkedHashMap<>();
     subjects.put("fib", FibTest.FIB);
     subjects.put("fibseq", FibTest.FIBSEQ);
     subjects.put("fibrange", FibTest.FIBRANGE);
     subjects.put("fibinfo", FibTest.FIBINFO);
+    subjects.put("matchval", MATCHVAL);
+    subjects.put("checkpattern", CHECKPATTERN);
 
     Provider provider = new Provider();
     provider.subject = subjects::get;
@@ -191,6 +229,211 @@ public final class ExtTest {
     refuses(() -> L.runset(L.set("g"), null), "^omni: no test subject for: fib$");
   }
 
+  // Every group of the section, as the spec that was loaded names them.
+  static void patterngroups() {
+    RunPack P = Runner.makeRunner(FibTest.specfile("ext.json"), fibprovider()).runner("pattern");
+    for (Object name : ((Map<?, ?>) P.spec).keySet()) {
+      P.runset(P.set((String) name), null);
+    }
+  }
+
+  static void pattern() {
+    patterncalls = 0;
+    patterngroups();
+    int entries = patternentries(Runner.loadspec(FibTest.specfile("ext.json")));
+    FibTest.require(0 < entries, "the spec holds no pattern entry");
+    FibTest.require(
+        entries == patterncalls, "pattern: ran " + patterncalls + " of " + entries + " entries");
+  }
+
+  static void patternlocale() {
+    Locale before = Locale.getDefault();
+    Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+    try {
+      patterngroups();
+    } finally {
+      Locale.setDefault(before);
+    }
+  }
+
+  static final String OUTSIDE = "pattern outside the subset: ";
+  static final String LAZY = "a lazy quantifier (the greedy one matches the same texts)";
+  static final String HALF = "half of a character past the BMP";
+  static final String HIGH = "\ud83d";
+  static final String LOW = "\ude00";
+
+  static void raises(FibTest.Body run, String message) throws Exception {
+    try {
+      run.run();
+    } catch (OmniError err) {
+      FibTest.require(
+          message.equals(err.getMessage()),
+          "expected [" + message + "], got [" + err.getMessage() + "]");
+      return;
+    }
+    throw new IllegalStateException("omni: expected an OmniError: " + message);
+  }
+
+  static void found(String want, Object value, boolean expected) {
+    boolean got = Runner.matchval(want, value);
+    FibTest.require(
+        expected == got, "matchval " + Util.jsonstr(list(want, value)) + " gave " + got);
+  }
+
+  // A null sentence stands for a source inside the subset.
+  static void checked(String source, String what) {
+    String want = null == what ? null : OUTSIDE + what + ": /" + source + "/";
+    String got = Runner.checkpattern(source);
+    FibTest.require(
+        null == want ? null == got : want.equals(got),
+        "checkpattern " + Util.jsonstr(source) + " gave [" + got + "], not [" + want + "]");
+  }
+
+  static void matchvalraises() throws Exception {
+    raises(() -> Runner.matchval("/a+?/", "aa"), "omni: " + OUTSIDE + LAZY + " at 2: /a+?/");
+    raises(
+        () -> Runner.matchval("/a{,3}/", "a{,3}"),
+        "omni: " + OUTSIDE + "a { that opens no count (write \\{) at 1: /a{,3}/");
+  }
+
+  static void formbeforegate() {
+    found("/a+?/", "/a+?/", true);
+    found("a+?", "xA+?x", true);
+    found("/a\n+?/", "x/A\n+?/x", true);
+    found("/a\r+?/", "x/A\r+?/x", true);
+    found("/a\u2028+?/", "x/A\u2028+?/x", true);
+    found("/a\u2029+?/", "x/A\u2029+?/x", true);
+    found("//", "a//b", true);
+  }
+
+  static void checkpatternanswers() {
+    checked("a+", null);
+    checked("a+?", LAZY + " at 2");
+    checked("", "an empty pattern at 0");
+  }
+
+  static void halfoutside() {
+    checked(HIGH, HALF + " at 0");
+    checked(LOW, HALF + " at 0");
+    checked("a" + LOW, HALF + " at 1");
+    checked(LOW + HIGH, HALF + " at 0");
+    checked("\\" + HIGH, HALF + " at 1");
+    checked("[" + HIGH + "]", HALF + " at 1");
+    checked("a" + HIGH + "+", HALF + " at 1");
+    checked("(?:" + HIGH + LOW + ")+", null);
+    checked(HIGH + LOW + "+", "a quantifier on a character past the BMP (group it) at 2");
+    checked("[" + HIGH + LOW + "]", "a character past the BMP in a class at 1");
+    checked("\\ud83d", HALF + " at 0");
+    checked("\\ud83d\\ude00", HALF + " at 0");
+  }
+
+  static void halfintext() throws Exception {
+    found("/^.$/", HIGH, true);
+    found("/^.$/", LOW, true);
+    found("/^..$/", HIGH + LOW, true);
+    found("/^.$/", HIGH + LOW, false);
+    found("/^..$/", LOW + HIGH, true);
+    found("/^[^a]$/", HIGH, true);
+    found("/^\\W$/", LOW, true);
+    found("/^\\w$/", LOW, false);
+    found("/^\\S$/", HIGH, true);
+    found("/a.b/", "a" + HIGH + "b", true);
+    found("/^a.b$/", "a" + HIGH + LOW + "b", false);
+    found("/\\bx/", HIGH + "x", true);
+    found("/^\\D\\D$/", LOW + LOW, true);
+    found("x", HIGH + "X" + LOW, true);
+    found(HIGH, HIGH, true);
+    found(HIGH, "a" + HIGH + "b", true);
+    raises(
+        () -> Runner.matchval("/" + HIGH + "/", "a" + HIGH),
+        "omni: " + OUTSIDE + HALF + " at 0: /" + HIGH + "/");
+  }
+
+  static String nest(String open, int depth) {
+    return open.repeat(depth) + "a" + ")".repeat(depth);
+  }
+
+  static void bounds() {
+    for (String source :
+        new String[] {
+          "a{0999}", "a{1000}", "a{0,1000}", "a{1000,}", "((a{10}){10}){10}", "(a{0}){1000}",
+          "(a{1000}){0}", "(a?){1000}", "(a{1000})*", "\\xff", "\\uffff", "\\u0000",
+          "[\\x00-\\uffff]", "\\ud7ff\\ue000"
+        }) {
+      checked(source, null);
+    }
+    for (String source :
+        new String[] {
+          "a{1001}", "a{01000}", "a{1000,1001}", "a{4294967297}", "a{18446744073709551617}",
+          "a{99999999999999999999}"
+        }) {
+      checked(source, "a count past 1000 at 1");
+    }
+    checked("a{2,1}", "a count out of order at 1");
+    checked("((a{10}){10}){11}", "counts that multiply past 1000 at 0");
+    checked("(a{2}){501}", "counts that multiply past 1000 at 0");
+
+    checked(nest("(", 50), null);
+    checked(nest("(?:", 50), null);
+    checked(nest("(", 51), "groups nested past 50 at 50");
+
+    String many = "a".repeat(70000);
+    checked(many + "b", null);
+    checked(many + "+?", LAZY + " at 70001");
+
+    String text = "a" + "x".repeat(1000) + "b";
+    found("/^a[^b]{1000}b$/", text, true);
+    found("/^a[^b]{999}b$/", text, false);
+    found("/^(?:ax*)+b$/", text, true);
+  }
+
+  static void keyorder() {
+    Map<String, Object> built = new LinkedHashMap<>();
+    for (String key :
+        new String[] {
+          "b", "a", "\uffee", HIGH + LOW, "10", "9", "\u00e9", "e\u0301", "Z"
+        }) {
+      built.put(key, 1.0);
+    }
+    String want =
+        "{\"10\":1,\"9\":1,\"Z\":1,\"a\":1,\"b\":1,\"e\u0301\":1,\"\u00e9\":1,\""
+            + HIGH + LOW + "\":1,\"\uffee\":1}";
+    String got = Util.jsonstr(built);
+    FibTest.require(want.equals(got), "jsonstr gave " + got);
+  }
+
+  static void outsideentry() throws Exception {
+    RunPack R =
+        runner(
+            v1(
+                list(),
+                map("in", -3.0, "err", "/index+?/"),
+                map("in", 5.0, "out", 5.0, "match", map("out", "/5{,2}/")),
+                map("in", 6.0, "out", 8.0)));
+    String lazy = "fib[0]: " + OUTSIDE + LAZY + " at 6: /index+?/\n";
+    String count = "fib[1]: " + OUTSIDE + "a { that opens no count (write \\{) at 1: /5{,2}/\n";
+
+    String all = "";
+    try {
+      R.runsetflags(R.set("g"), Runner.flags("all", true), FIB);
+    } catch (OmniError err) {
+      all = err.getMessage();
+    }
+    FibTest.require(
+        all.startsWith("omni: fib: 2 of 3 entries failed\n")
+            && all.contains(lazy)
+            && all.contains(count),
+        "with all, got [" + all + "]");
+
+    String first = "";
+    try {
+      R.runset(R.set("g"), FIB);
+    } catch (OmniError err) {
+      first = err.getMessage();
+    }
+    FibTest.require(first.startsWith("omni: " + lazy), "without all, got [" + first + "]");
+  }
+
   static void testcase(String name, FibTest.Body body) {
     if (null != only && !name.equals(only)) {
       return;
@@ -224,6 +467,8 @@ public final class ExtTest {
     testcase("ctxargs", () -> R.runset(R.set("ctxargs"), FIBSHIFTED));
     testcase("fn", () -> R.runset(R.set("fn"), FIB));
     testcase("wait", () -> R.runset(R.set("wait"), FIB));
+    testcase("pattern", ExtTest::pattern);
+    testcase("pattern: every answer is the same in every locale", ExtTest::patternlocale);
 
     testcase(
         "a waiting entry that passes fails the set",
@@ -353,6 +598,23 @@ public final class ExtTest {
                   + ".*fib\\[2\\]: result mismatch");
           refuses(() -> A.runset(A.set("g"), FIB), "^omni: fib\\[0\\]: result mismatch");
         });
+
+    testcase(
+        "an entry whose want is a pattern outside the subset fails, with the gate's sentence",
+        ExtTest::outsideentry);
+
+    testcase("matchval raises on a pattern outside the subset", ExtTest::matchvalraises);
+    testcase("equality and the form of a want come before the gate", ExtTest::formbeforegate);
+    testcase("checkpattern answers with nothing or one sentence", ExtTest::checkpatternanswers);
+    testcase(
+        "half of a character past the BMP is outside, wherever it stands", ExtTest::halfoutside);
+    testcase(
+        "half of a character past the BMP in a text is a unit like any other",
+        ExtTest::halfintext);
+    testcase(
+        "a count and a nesting are held at their bounds, whatever the digits", ExtTest::bounds);
+    testcase(
+        "jsonstr writes the keys of a map in the order of their code units", ExtTest::keyorder);
 
     System.out.println("\n" + passcount + " passed, " + failcount + " failed");
     System.exit(0 == failcount ? 0 : 1);

@@ -7,7 +7,7 @@ import os
 import re
 import unittest
 
-from voxgig_omni import CAPABILITIES, OmniError, makeRunner
+from voxgig_omni import CAPABILITIES, OmniError, checkpattern, jsonstr, loadspec, makeRunner, matchval
 
 try:
     from .fib import fib, fibinfo, fibrange, fibseq
@@ -25,8 +25,36 @@ def specfile(name):
     raise FileNotFoundError('omni: spec not found: ' + name)
 
 
+# The pattern pins reach matchval and checkpattern through these subjects,
+# which count their calls so that the suite can tell a skipped entry.
+patterncalls = 0
+
+
+def matchvalsubject(want, base):
+    global patterncalls
+    patterncalls += 1
+    return matchval(want, base)
+
+
+def checkpatternsubject(source):
+    global patterncalls
+    patterncalls += 1
+    return checkpattern(source) or ''
+
+
+def patternentries(val):
+    """The entries of a loaded spec that go to one of the two pattern subjects."""
+    if isinstance(val, list):
+        return sum(patternentries(item) for item in val)
+    if not isinstance(val, dict):
+        return 0
+    count = 1 if val.get('fn') in ('matchval', 'checkpattern') else 0
+    return count + sum(patternentries(val[key]) for key in val)
+
+
 def fibprovider():
-    subjects = {'fib': fib, 'fibseq': fibseq, 'fibrange': fibrange, 'fibinfo': fibinfo}
+    subjects = {'fib': fib, 'fibseq': fibseq, 'fibrange': fibrange, 'fibinfo': fibinfo,
+                'matchval': matchvalsubject, 'checkpattern': checkpatternsubject}
     return {
         'subject': lambda name: subjects.get(name),
         'contextify': lambda val: {**val, 'mark': 'CTX'},
@@ -49,6 +77,14 @@ def v1(requires, entries):
     return {'OMNI': {'version': 1, 'requires': requires}, 'fib': {'g': {'set': entries}}}
 
 
+OUTSIDE = 'pattern outside the subset: '
+
+# The two halves of a character past the BMP, and the character.
+HIGH = '\ud83d'
+LOW = '\ude00'
+PAIR = '\U0001f600'
+
+
 class TestExt(unittest.TestCase):
 
     @classmethod
@@ -67,6 +103,16 @@ class TestExt(unittest.TestCase):
 
     def test_wait(self):
         self.R['runset'](self.R['spec']['wait'], fib)
+
+    def test_pattern(self):
+        global patterncalls
+        P = runner(specfile('ext.json'), 'pattern')
+        patterncalls = 0
+        for name in P['spec']:
+            P['runset'](P['spec'][name])
+        entries = patternentries(loadspec(specfile('ext.json')))
+        self.assertGreater(entries, 0)
+        self.assertEqual(patterncalls, entries)
 
 
 class TestExtRunner(unittest.TestCase):
@@ -181,6 +227,144 @@ class TestExtRunner(unittest.TestCase):
         self.refuses(lambda: R['runsetflags'](R['spec']['g'], {'all': True}, fib),
                      r'^omni: fib: 2 of 3 entries failed\n.*fib\[0\]: result mismatch.*fib\[2\]: result mismatch')
         self.refuses(lambda: R['runset'](R['spec']['g'], fib), r'^omni: fib\[0\]: result mismatch')
+
+    def test_pattern_outside_the_subset_fails_the_entry(self):
+        R = runner(v1([], [
+            {'in': -3, 'err': '/index+?/'},
+            {'in': 5, 'out': 5, 'match': {'out': '/5{,2}/'}},
+            {'in': 6, 'out': 8},
+        ]))
+        lazy = ('omni: fib[0]: ' + OUTSIDE + 'a lazy quantifier (the greedy one matches the same texts)'
+                ' at 6: /index+?/\n  entry:    {"err":"/index+?/","in":-3,"out":"__NULL__"}')
+        count = ('omni: fib[1]: ' + OUTSIDE + 'a { that opens no count (write \\{) at 1: /5{,2}/\n'
+                 '  entry:    {"in":5,"match":{"out":"/5{,2}/"},"out":5}')
+
+        with self.assertRaises(OmniError) as caught:
+            R['runsetflags'](R['spec']['g'], {'all': True}, fib)
+        self.assertEqual(str(caught.exception), 'omni: fib: 2 of 3 entries failed\n' + lazy + '\n' + count)
+
+        with self.assertRaises(OmniError) as caught:
+            R['runset'](R['spec']['g'], fib)
+        self.assertEqual(str(caught.exception), lazy)
+
+
+class TestExtPattern(unittest.TestCase):
+
+    def raises(self, want, base, sentence):
+        with self.assertRaises(OmniError) as caught:
+            matchval(want, base)
+        self.assertEqual(str(caught.exception), 'omni: ' + OUTSIDE + sentence)
+
+    def test_matchval_raises_on_a_pattern_outside_the_subset(self):
+        self.raises('/a+?/', 'aa', 'a lazy quantifier (the greedy one matches the same texts) at 2: /a+?/')
+        self.raises('/a{,3}/', 'a{,3}', 'a { that opens no count (write \\{) at 1: /a{,3}/')
+
+    def test_equality_and_the_form_of_a_want_come_before_the_gate(self):
+        for want, base in [
+            ('/a+?/', '/a+?/'),
+            ('a+?', 'xA+?x'),
+            ('/a\n+?/', 'x/A\n+?/x'),
+            ('/a\r+?/', 'x/A\r+?/x'),
+            ('/a\u2028+?/', 'x/A\u2028+?/x'),
+            ('/a\u2029+?/', 'x/A\u2029+?/x'),
+            ('//', 'a//b'),
+        ]:
+            self.assertIs(matchval(want, base), True, ascii(want))
+
+    def test_checkpattern_answers_with_nothing_or_one_sentence(self):
+        self.assertIsNone(checkpattern('a+'))
+        self.assertEqual(checkpattern('a+?'),
+                         OUTSIDE + 'a lazy quantifier (the greedy one matches the same texts) at 2: /a+?/')
+        self.assertEqual(checkpattern(''), OUTSIDE + 'an empty pattern at 0: //')
+
+    def test_half_of_a_character_past_the_bmp_is_outside_wherever_it_stands(self):
+        half = 'half of a character past the BMP at '
+        for source, what in [
+            (HIGH, half + '0'),
+            (LOW, half + '0'),
+            ('a' + LOW, half + '1'),
+            (LOW + HIGH, half + '0'),
+            ('\\' + HIGH, half + '1'),
+            ('[' + HIGH + ']', half + '1'),
+            ('a' + HIGH + '+', half + '1'),
+            ('\\ud83d', half + '0'),
+            ('\\ud83d\\ude00', half + '0'),
+            (PAIR + '+', 'a quantifier on a character past the BMP (group it) at 2'),
+            ('[' + PAIR + ']', 'a character past the BMP in a class at 1'),
+        ]:
+            self.assertEqual(checkpattern(source), OUTSIDE + what + ': /' + source + '/', ascii(source))
+        self.assertIsNone(checkpattern('(?:' + PAIR + ')+'))
+        self.raises('/' + HIGH + '/', 'a' + HIGH, half + '0: /' + HIGH + '/')
+
+    def test_half_of_a_character_past_the_bmp_in_a_text_is_a_unit_like_any_other(self):
+        for want, base, found in [
+            ('/^.$/', HIGH, True),
+            ('/^.$/', LOW, True),
+            ('/^..$/', PAIR, True),
+            ('/^.$/', PAIR, False),
+            ('/^..$/', LOW + HIGH, True),
+            ('/^[^a]$/', HIGH, True),
+            ('/^\\W$/', LOW, True),
+            ('/^\\w$/', LOW, False),
+            ('/^\\S$/', HIGH, True),
+            ('/a.b/', 'a' + HIGH + 'b', True),
+            ('/^a.b$/', 'a' + PAIR + 'b', False),
+            ('/\\bx/', HIGH + 'x', True),
+            ('/^\\D\\D$/', LOW + LOW, True),
+            ('x', HIGH + 'X' + LOW, True),
+            (HIGH, HIGH, True),
+            (HIGH, 'a' + HIGH + 'b', True),
+        ]:
+            self.assertIs(matchval(want, base), found, ascii([want, base]))
+
+    def test_a_count_and_a_nesting_are_held_at_their_bounds_whatever_the_digits(self):
+        for source in ['a{0999}', 'a{1000}', 'a{0,1000}', 'a{1000,}', '((a{10}){10}){10}', '(a{0}){1000}',
+                       '(a{1000}){0}', '(a?){1000}', '(a{1000})*', '\\xff', '\\uffff', '\\u0000',
+                       '[\\x00-\\uffff]', '\\ud7ff\\ue000']:
+            self.assertIsNone(checkpattern(source), source)
+        for source in ['a{1001}', 'a{01000}', 'a{1000,1001}', 'a{4294967297}', 'a{18446744073709551617}',
+                       'a{99999999999999999999}']:
+            self.assertEqual(checkpattern(source), OUTSIDE + 'a count past 1000 at 1: /' + source + '/')
+        self.assertEqual(checkpattern('a{2,1}'), OUTSIDE + 'a count out of order at 1: /a{2,1}/')
+        for source in ['((a{10}){10}){11}', '(a{2}){501}']:
+            self.assertEqual(checkpattern(source),
+                             OUTSIDE + 'counts that multiply past 1000 at 0: /' + source + '/')
+
+        def nest(opening, depth):
+            return opening * depth + 'a' + ')' * depth
+
+        self.assertIsNone(checkpattern(nest('(', 50)))
+        self.assertIsNone(checkpattern(nest('(?:', 50)))
+        self.assertEqual(checkpattern(nest('(', 51)),
+                         OUTSIDE + 'groups nested past 50 at 50: /' + nest('(', 51) + '/')
+
+        long = 'a' * 70000
+        self.assertIsNone(checkpattern(long + 'b'))
+        self.assertEqual(checkpattern(long + '+?'),
+                         OUTSIDE + 'a lazy quantifier (the greedy one matches the same texts) at 70001: /'
+                         + long + '+?/')
+
+    def test_a_text_is_matched_whole_from_the_empty_one_to_a_thousand_units(self):
+        self.assertIs(matchval('/^$/', ''), True)
+        self.assertIs(matchval('/a/', ''), False)
+        text = 'a' + 'x' * 1000 + 'b'
+        self.assertIs(matchval('/^a[^b]{1000}b$/', text), True)
+        self.assertIs(matchval('/^a[^b]{999}b$/', text), False)
+        self.assertIs(matchval('/^(?:ax*)+b$/', text), True)
+        pairs = PAIR * 500
+        self.assertIs(matchval('/^.{1000}$/', pairs), True)
+        self.assertIs(matchval('/^.{999}$/', pairs), False)
+
+
+class TestExtKeys(unittest.TestCase):
+
+    def test_jsonstr_writes_the_keys_of_a_map_in_the_order_of_their_code_units(self):
+        made = {}
+        for key in ['b', 'a', '\uffee', PAIR, '10', '9', '\u00e9', 'e\u0301', 'Z']:
+            made[key] = 1
+        self.assertEqual(
+            jsonstr(made),
+            '{"10":1,"9":1,"Z":1,"a":1,"b":1,"e\u0301":1,"\u00e9":1,"' + PAIR + '":1,"\uffee":1}')
 
 
 if __name__ == '__main__':

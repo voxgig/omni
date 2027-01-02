@@ -30,9 +30,10 @@ subject error.
 | `src/runner.lua` | the runner |
 | `src/util.lua` | clone, deep equality, path lookup, walk, stringify |
 | `src/json.lua` | the JSON value model and parser |
-| `src/regex.lua` | a small backtracking regex engine |
+| `src/regex.lua` | the gate of the pattern subset, and the engine that matches a pattern |
 | `test/fib.lua` | the system under test |
 | `test/run.lua` | the shared conformance suite |
+| `test/ext.lua` | the extension corpus, its `pattern` section included |
 
 ## Notes
 
@@ -42,12 +43,26 @@ subject error.
   map. The value model is therefore explicit: `u.NULL` and `u.ABSENT` are
   sentinel values, and every container is tagged by `u.map{}` / `u.list{}`.
   A subject that returns a map or list must build it with those.
+- A `/pattern/` want is matched by the port's own engine, after
+  `runner.checkpattern` has taken its source. A Lua string is bytes: the
+  engine reads a pattern and a text as UTF-8 and matches by UTF-16 unit,
+  as a `RegExp` with no flag does, so `.` takes half of a character past
+  the BMP and `\w` does not match `é`. A run of bytes that is no UTF-8 is
+  read as one U+FFFD, as a browser's decoder reads it. The engine reads a
+  text once, from left to right, holding the set of steps the pattern
+  could be at, with no recursion on the text and no backtracking. A
+  source outside the subset is refused with one sentence: `matchval`
+  raises it in an OmniError, `regex.find` answers no, and the runner
+  fails the entry with it. The subset is in `DOCS.md`, section 2.8.
 - A text `err` expectation folds the letters A to Z only, whatever the
   locale. Canonical `toLowerCase` folds every letter Unicode has.
 - A number is written with `.`, in the fewest digits that read back,
   whatever the process's locale. A pattern's classes and ranges go by
-  the value of a byte, and so does the order `jsonstr` writes a map's
-  keys in, so neither follows the locale's letters or its collation.
-  `make test` runs the suite a second time in a locale with a decimal
-  comma, which `tools/comma_locale.sh` builds where the system has none,
-  along with a single-byte one that a test adopts.
+  the number of a UTF-16 unit, and so does the order `jsonstr` writes a
+  map's keys in, as in the canonical, so neither follows the locale's
+  letters or its collation. `make test` runs the suite a second time in
+  a locale with a decimal comma, which `tools/comma_locale.sh` builds
+  where the system has none, along with a single-byte one that a test
+  adopts. Where neither the system nor the script has a single-byte
+  one, that test prints that it was not run and why, and the summary
+  counts it apart from the tests that passed.

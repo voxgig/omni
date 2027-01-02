@@ -130,6 +130,32 @@ fn callFibUndefLit(_: *const omni.Subject, _: []const Json) omni.SubjectResult {
 
 const FIBUNDEFLIT = omni.Subject{ .call = callFibUndefLit };
 
+// The pattern pins reach matchval and checkpattern through these subjects,
+// which count their calls so that the suite can tell a skipped entry.
+var PATTERNCALLS: usize = 0;
+
+fn callMatchval(_: *const omni.Subject, args: []const Json) omni.SubjectResult {
+    PATTERNCALLS += 1;
+
+    if (2 != args.len) {
+        return .{ .err = "matchval: not a want and a value" };
+    }
+    const hit = omni.matchval(ALLOC, args[0], args[1]) catch return .{ .err = "omni: out of memory" };
+    return .{ .ok = omni.jbool(hit) };
+}
+
+fn callCheckpattern(_: *const omni.Subject, args: []const Json) omni.SubjectResult {
+    PATTERNCALLS += 1;
+
+    const source = omni.asstr(if (1 == args.len) args[0] else null) orelse
+        return .{ .err = "checkpattern: not a source" };
+    const said = omni.checkpattern(ALLOC, source) catch return .{ .err = "omni: out of memory" };
+    return .{ .ok = omni.jstr(said orelse "") };
+}
+
+const MATCHVAL = omni.Subject{ .call = callMatchval };
+const CHECKPATTERN = omni.Subject{ .call = callCheckpattern };
+
 // ---- provider --------------------------------------------------------
 
 // The provider hosts the system under test. `shift` offsets the Fibonacci
@@ -143,6 +169,8 @@ fn providerSubject(self: *const omni.Provider, name: []const u8) ?*const omni.Su
     if (std.mem.eql(u8, "fibseq", name)) return &FIBSEQ;
     if (std.mem.eql(u8, "fibrange", name)) return &FIBRANGE;
     if (std.mem.eql(u8, "fibinfo", name)) return &FIBINFO;
+    if (std.mem.eql(u8, "matchval", name)) return &MATCHVAL;
+    if (std.mem.eql(u8, "checkpattern", name)) return &CHECKPATTERN;
     return null;
 }
 
@@ -1146,6 +1174,407 @@ fn extsuite(io: std.Io) !void {
     );
 }
 
+// ---- the pattern subset ------------------------------------------------
+
+const OUTSIDE = "pattern outside the subset: ";
+const LAZY = "a lazy quantifier (the greedy one matches the same texts)";
+const NOCOUNT = "a { that opens no count (write \\{)";
+
+fn matches(want: []const u8, text: []const u8) !bool {
+    return omni.matchval(ALLOC, omni.jstr(want), omni.jstr(text));
+}
+
+fn repeated(part: []const u8, times: usize, tail: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var turn: usize = 0;
+    while (turn < times) : (turn += 1) {
+        try out.appendSlice(ALLOC, part);
+    }
+    try out.appendSlice(ALLOC, tail);
+    return out.items;
+}
+
+// Null when the gate answers as wanted: `want` is its sentence, or null for
+// a source inside the subset. Otherwise what it answered instead.
+fn gatesays(source: []const u8, want: ?[]const u8) !?[]const u8 {
+    const got = try omni.checkpattern(ALLOC, source);
+    const same = if (want) |text|
+        (if (got) |said| std.mem.eql(u8, said, text) else false)
+    else
+        null == got;
+
+    if (same) {
+        return null;
+    }
+    return try std.fmt.allocPrint(
+        ALLOC,
+        "omni: the gate said of {s}: {s}",
+        .{ source, got orelse "nothing" },
+    );
+}
+
+// The gate's sentence for a source that is outside the subset for `what`.
+fn sentence(what: []const u8, source: []const u8) ![]const u8 {
+    return std.mem.concat(ALLOC, u8, &.{ OUTSIDE, what, ": /", source, "/" });
+}
+
+// One letter inside groups nested `depth` deep, each opened with `open`.
+fn nested(open: []const u8, depth: usize) ![]const u8 {
+    return std.mem.concat(ALLOC, u8, &.{ try repeated(open, depth, "a"), try repeated(")", depth, "") });
+}
+
+fn check(label: []const u8, body: *const fn () anyerror!?[]const u8) !void {
+    if (!wanted(label)) {
+        return;
+    }
+    report(label, try body());
+}
+
+fn patternentries(val: omni.Maybe) usize {
+    const entry = val orelse return 0;
+    var count: usize = 0;
+
+    switch (entry) {
+        .object => |map| {
+            if (omni.asstr(map.get("fn"))) |name| {
+                if (std.mem.eql(u8, "matchval", name) or std.mem.eql(u8, "checkpattern", name)) {
+                    count += 1;
+                }
+            }
+            var it = map.iterator();
+            while (it.next()) |field| {
+                count += patternentries(field.value_ptr.*);
+            }
+        },
+        .array => |list| for (list.items) |item| {
+            count += patternentries(item);
+        },
+        else => {},
+    }
+
+    return count;
+}
+
+// Every group of the section, as the spec names them, with no default subject.
+fn patternsection(io: std.Io) !void {
+    const label = "ext pattern";
+    if (!wanted(label)) {
+        return;
+    }
+
+    const path = try specfile(ALLOC, io, "ext.json");
+    const runner = try omni.makeRunner(ALLOC, io, path, fibprovider(0));
+    const pack = try runner.runner("pattern", null);
+    if (.object != pack.spec) {
+        return report(label, "omni: the pattern section is no map");
+    }
+
+    PATTERNCALLS = 0;
+    var it = pack.spec.object.iterator();
+    while (it.next()) |group| {
+        if (try pack.runset(group.value_ptr.*, null)) |failure| {
+            const said = try std.fmt.allocPrint(ALLOC, "group {s}: {s}", .{ group.key_ptr.*, failure });
+            return report(label, said);
+        }
+    }
+
+    const entries = patternentries(try omni.loadspec(ALLOC, io, path));
+    if (0 == entries or entries != PATTERNCALLS) {
+        return report(label, try std.fmt.allocPrint(
+            ALLOC,
+            "omni: {d} pattern entries, {d} subject calls",
+            .{ entries, PATTERNCALLS },
+        ));
+    }
+    report(label, null);
+}
+
+// The runner fails such an entry with the sentence as its reason, and no
+// line of what was expected.
+fn patternentryfails() anyerror!?[]const u8 {
+    const spectext = try v1("",
+        \\{"in":-3,"err":"/index+?/"},{"in":5,"out":5,"match":{"out":"/5{,2}/"}},{"in":6,"out":8}
+    );
+    const lazy = "omni: fib[0]: " ++ OUTSIDE ++ LAZY ++ " at 6: /index+?/\n" ++
+        "  entry:    {\"err\":\"/index+?/\",\"in\":-3,\"out\":\"__NULL__\"}";
+    const count = "omni: fib[1]: " ++ OUTSIDE ++ NOCOUNT ++ " at 1: /5{,2}/\n" ++
+        "  entry:    {\"in\":5,\"match\":{\"out\":\"/5{,2}/\"},\"out\":5}";
+
+    const runner = try omni.makeRunnerSpec(ALLOC, try jsonof(spectext), fibprovider(0));
+    const pack = try runner.runner("fib", null);
+
+    const all = try pack.runsetflags(pack.set("g"), .{ .all = true }, &FIB) orelse
+        return "omni: expected a failure, got none";
+    if (!std.mem.eql(u8, "omni: fib: 2 of 3 entries failed\n" ++ lazy ++ "\n" ++ count, all)) {
+        return all;
+    }
+
+    const first = try pack.runsetflags(pack.set("g"), .{}, &FIB) orelse
+        return "omni: expected a failure, got none";
+    return if (std.mem.eql(u8, lazy, first)) null else first;
+}
+
+fn patternrefused() anyerror!?[]const u8 {
+    if (try matches("/a+?/", "aa")) {
+        return "omni: /a+?/ was found in aa";
+    }
+    if (try matches("/a{,3}/", "a{,3}")) {
+        return "omni: /a{,3}/ was found in a{,3}";
+    }
+    if (omni.regex.find(ALLOC, "a+?", "aa") or omni.regex.find(ALLOC, "a{,3}", "a{,3}")) {
+        return "omni: regex.find found a source outside the subset";
+    }
+    if (try gatesays("a+?", OUTSIDE ++ LAZY ++ " at 2: /a+?/")) |bad| {
+        return bad;
+    }
+    return gatesays("a{,3}", OUTSIDE ++ NOCOUNT ++ " at 1: /a{,3}/");
+}
+
+fn patternform() anyerror!?[]const u8 {
+    const rows = [_]struct { []const u8, []const u8, []const u8 }{
+        .{ "/a+?/", "/a+?/", "a want equal to the value must be found" },
+        .{ "a+?", "xA+?x", "a want with no slashes is a text" },
+        .{ "/a\n+?/", "x/A\n+?/x", "a want with a line feed between its slashes is a text" },
+        .{ "/a\r+?/", "x/A\r+?/x", "a want with a carriage return between its slashes is a text" },
+        .{ "/a\xe2\x80\xa8+?/", "x/A\xe2\x80\xa8+?/x", "a want with U+2028 between its slashes is a text" },
+        .{ "/a\xe2\x80\xa9+?/", "x/A\xe2\x80\xa9+?/x", "a want with U+2029 between its slashes is a text" },
+        .{ "//", "a//b", "two slashes are a text" },
+    };
+
+    for (rows) |row| {
+        if (!try matches(row[0], row[1])) {
+            return try std.fmt.allocPrint(ALLOC, "omni: {s}", .{row[2]});
+        }
+    }
+    return null;
+}
+
+fn patterngate() anyerror!?[]const u8 {
+    if (try gatesays("a+", null)) |bad| {
+        return bad;
+    }
+    if (try gatesays("", OUTSIDE ++ "an empty pattern at 0: //")) |bad| {
+        return bad;
+    }
+    return if (omni.regex.find(ALLOC, "a+", "caab")) null else "omni: a+ was not found in caab";
+}
+
+// Each text is its bytes, and each want says what units it is read as: an
+// ill-formed run is one U+FFFD, and the byte that ended it is read again.
+fn patternbytes() anyerror!?[]const u8 {
+    const rows = [_]struct { []const u8, []const u8, bool }{
+        .{ "\x41", "/^\\u0041$/", true },
+        .{ "\x7f", "/^\\u007f$/", true },
+        .{ "\xc2\x80", "/^\\u0080$/", true },
+        .{ "\xc3\xa9", "/^\\u00e9$/", true },
+        .{ "\xdf\xbf", "/^\\u07ff$/", true },
+        .{ "\xe0\xa0\x80", "/^\\u0800$/", true },
+        .{ "\xe4\xb8\xad", "/^\\u4e2d$/", true },
+        .{ "\xed\x9f\xbf", "/^\\ud7ff$/", true },
+        .{ "\xee\x80\x80", "/^\\ue000$/", true },
+        .{ "\xef\xbf\xbd", "/^\\ufffd$/", true },
+        .{ "\xef\xbf\xbf", "/^\\uffff$/", true },
+        .{ "\xf0\x90\x80\x80", "/^\xf0\x90\x80\x80$/", true },
+        .{ "\xf0\x9f\x98\x80", "/^\xf0\x9f\x98\x80$/", true },
+        .{ "\xf4\x8f\xbf\xbf", "/^\xf4\x8f\xbf\xbf$/", true },
+        .{ "\xef\xbb\xbf\x41", "/^\\ufeff\\u0041$/", true },
+        .{ "\x80", "/^\\ufffd$/", true },
+        .{ "\xbf", "/^\\ufffd$/", true },
+        .{ "\xc3", "/^\\ufffd$/", true },
+        .{ "\xc3\x41", "/^\\ufffd\\u0041$/", true },
+        .{ "\xe2\x82", "/^\\ufffd$/", true },
+        .{ "\xe2\x82\x41", "/^\\ufffd\\u0041$/", true },
+        .{ "\xf0\x9f\x98", "/^\\ufffd$/", true },
+        .{ "\xf0\x9f\x41", "/^\\ufffd\\u0041$/", true },
+        .{ "\xc0\x80", "/^\\ufffd\\ufffd$/", true },
+        .{ "\xc1\xbf", "/^\\ufffd\\ufffd$/", true },
+        .{ "\xe0\x80\x80", "/^\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xe0\x9f\xbf", "/^\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xf0\x80\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xf0\x8f\xbf\xbf", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xed\xa0\x80", "/^\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xed\xbf\xbf", "/^\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xed\xa0\xbd\xed\xb8\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xf4\x90\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xf5\x80\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xf8\x88\x80\x80\x80", "/^\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd$/", true },
+        .{ "\xfe", "/^\\ufffd$/", true },
+        .{ "\xff", "/^\\ufffd$/", true },
+        .{ "\x41\xff\x42", "/^\\u0041\\ufffd\\u0042$/", true },
+        .{
+            "\x61\xf1\x80\x80\xe1\x80\xc2\x62\x80\x63\x80\xbf\x64",
+            "/^\\u0061\\ufffd\\ufffd\\ufffd\\u0062\\ufffd\\u0063\\ufffd\\ufffd\\u0064$/",
+            true,
+        },
+        .{ "\xc3", "/^\\u00c3$/", false },
+        .{ "\xc3", "/^$/", false },
+        .{ "\xc3", "/^\\ufffd\\ufffd$/", false },
+        .{ "\xe2\x82", "/^\\ufffd\\ufffd$/", false },
+        .{ "\xf0\x9f\x98", "/^\\ufffd\\ufffd\\ufffd$/", false },
+        .{ "\xed\xa0\x80", "/^\\ufffd$/", false },
+        .{ "\xed\xa0\x80", "/^.$/", false },
+        .{ "\xf0\x9f\x98\x80", "/^.$/", false },
+        .{ "\xef\xbb\xbf\x41", "/^A$/", false },
+        .{ "\x41\xff\x42", "/^AB$/", false },
+        .{ "\x41\xff\x42", "b", true },
+        .{ "\xc3", "a", false },
+        .{ "\xf0\x9f\x98", "x", false },
+    };
+
+    for (rows) |row| {
+        if (row[2] != try matches(row[1], row[0])) {
+            return try std.fmt.allocPrint(
+                ALLOC,
+                "omni: {s} {s} the bytes {x}",
+                .{ row[1], if (row[2]) "must match" else "must not match", row[0] },
+            );
+        }
+    }
+    return null;
+}
+
+fn patternlongtext(io: std.Io) !?[]const u8 {
+    const rows = [_]struct { []const u8, bool }{
+        .{ "/^a.*b$/", true },        .{ "/(a|x)*b/", true },    .{ "/^[^b]*b$/", true },
+        .{ "/^(ax*)+b$/", true },     .{ "/^a(x|y)*b$/", true }, .{ "/\\d/", false },
+        .{ "/^a[\\s\\S]*b$/", true }, .{ "/^a.*c$/", false },
+    };
+    const bound = std.Io.Duration.fromSeconds(30);
+    const text = try std.mem.concat(ALLOC, u8, &.{ "a", try repeated("x", 1000000, "b") });
+
+    const started = std.Io.Clock.cpu_process.now(io);
+    for (rows) |row| {
+        if (row[1] != try matches(row[0], text)) {
+            return try std.fmt.allocPrint(
+                ALLOC,
+                "omni: {s} {s} the long text",
+                .{ row[0], if (row[1]) "must match" else "must not match" },
+            );
+        }
+    }
+    const took = started.untilNow(io, .cpu_process);
+
+    if (bound.nanoseconds < took.nanoseconds) {
+        return "omni: the long text took longer than its bound";
+    }
+    return null;
+}
+
+fn patternedges() anyerror!?[]const u8 {
+    const taken = [_][]const u8{
+        "a{0999}",      "a{1000}",      "a{0,1000}",       "a{1000,}",       "((a{10}){10}){10}",
+        "(a{0}){1000}", "(a{1000}){0}", "(a?){1000}",      "(a{1000})*",     "\\xff",
+        "\\uffff",      "\\u0000",      "[\\x00-\\uffff]", "\\ud7ff\\ue000",
+    };
+    const refused = [_]struct { []const u8, []const u8 }{
+        .{ "a{1001}", "a count past 1000 at 1" },
+        .{ "a{01000}", "a count past 1000 at 1" },
+        .{ "a{1000,1001}", "a count past 1000 at 1" },
+        .{ "a{4294967297}", "a count past 1000 at 1" },
+        .{ "a{18446744073709551617}", "a count past 1000 at 1" },
+        .{ "a{99999999999999999999}", "a count past 1000 at 1" },
+        .{ "a{2,1}", "a count out of order at 1" },
+        .{ "((a{10}){10}){11}", "counts that multiply past 1000 at 0" },
+        .{ "(a{2}){501}", "counts that multiply past 1000 at 0" },
+    };
+
+    for (taken) |source| {
+        if (try gatesays(source, null)) |bad| {
+            return bad;
+        }
+    }
+    for (refused) |row| {
+        if (try gatesays(row[0], try sentence(row[1], row[0]))) |bad| {
+            return bad;
+        }
+    }
+
+    const deep = try nested("(", 51);
+    const many = try repeated("a", 70000, "+?");
+    const cases = [_]struct { []const u8, ?[]const u8 }{
+        .{ try nested("(", 50), null },
+        .{ try nested("(?:", 50), null },
+        .{ deep, try sentence("groups nested past 50 at 50", deep) },
+        .{ try repeated("a", 70000, "b"), null },
+        .{ many, try sentence(LAZY ++ " at 70001", many) },
+    };
+    for (cases) |case| {
+        if (try gatesays(case[0], case[1])) |bad| {
+            return bad;
+        }
+    }
+
+    const text = try std.mem.concat(ALLOC, u8, &.{ "a", try repeated("x", 1000, "b") });
+    if (!try matches("/^a[^b]{1000}b$/", text)) {
+        return "omni: /^a[^b]{1000}b$/ must match a, a thousand x, b";
+    }
+    if (try matches("/^a[^b]{999}b$/", text)) {
+        return "omni: /^a[^b]{999}b$/ must not match a, a thousand x, b";
+    }
+    if (!try matches("/^(?:ax*)+b$/", text)) {
+        return "omni: /^(?:ax*)+b$/ must match a, a thousand x, b";
+    }
+
+    // A slice holds U+0000, so it is a character like any other here.
+    const nul = "a\x00b";
+    const lazy = "a\x00+?";
+    if (try gatesays(nul, null)) |bad| {
+        return bad;
+    }
+    if (try gatesays(lazy, OUTSIDE ++ LAZY ++ " at 3: /" ++ lazy ++ "/")) |bad| {
+        return bad;
+    }
+    for ([_][]const u8{ "/^a\\x00b$/", "/^" ++ nul ++ "$/", "/^a.b$/" }) |want| {
+        if (!try matches(want, nul)) {
+            return "omni: a, U+0000, b must be matched by its escape, by itself and by a dot";
+        }
+    }
+    if (try matches("/^a[^\\x00]b$/", nul)) {
+        return "omni: /^a[^\\x00]b$/ must not match a, U+0000, b";
+    }
+
+    return null;
+}
+
+// A map built here, since the corpus reaches the reader with its keys
+// already in order.
+fn keyorder() anyerror!?[]const u8 {
+    const one = Json{ .integer = 1 };
+    const map = try omni.jmap(ALLOC, &.{
+        .{ "b", one },                .{ "a", one },         .{ "\xef\xbf\xae", one },
+        .{ "\xf0\x9f\x98\x80", one }, .{ "10", one },        .{ "9", one },
+        .{ "\xc3\xa9", one },         .{ "e\xcc\x81", one }, .{ "Z", one },
+    });
+    const want = "{\"10\":1,\"9\":1,\"Z\":1,\"a\":1,\"b\":1,\"e\xcc\x81\":1,\"\xc3\xa9\":1," ++
+        "\"\xf0\x9f\x98\x80\":1,\"\xef\xbf\xae\":1}";
+
+    const got = try omni.jsonstr(ALLOC, map);
+    return if (std.mem.eql(u8, want, got)) null else got;
+}
+
+fn patternsuite(io: std.Io) !void {
+    try patternsection(io);
+    try check(
+        "an entry whose want is a pattern outside the subset fails with the gate's sentence",
+        patternentryfails,
+    );
+    try check("pattern: matchval answers no for a pattern outside the subset", patternrefused);
+    try check("pattern: equality and the form of a want come before the gate", patternform);
+    try check("pattern: checkpattern answers with nothing or one sentence", patterngate);
+    try check("pattern: a text held as bytes is read as UTF-16 units", patternbytes);
+
+    const longlabel = "pattern: a long text is read in one pass";
+    if (wanted(longlabel)) {
+        report(longlabel, try patternlongtext(io));
+    }
+
+    try check(
+        "pattern: a count and a nesting are held at their bounds whatever the digits",
+        patternedges,
+    );
+    try check("jsonstr: the keys of a map are written in the order of their code units", keyorder);
+}
+
 // Live-object safety. A copied array or object header shares its storage,
 // so a value can reach itself; a JSON spec cannot carry that, so it is
 // pinned here. A parent reaches a child, and the child the parent again.
@@ -1272,6 +1701,7 @@ pub fn main(init: std.process.Init) !void {
     try checknumstr();
     try checkrange(init.io);
     try extsuite(init.io);
+    try patternsuite(init.io);
     try livesuite();
 
     std.debug.print("\n{d} passed, {d} failed\n", .{ PASSCOUNT, FAILCOUNT });

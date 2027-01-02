@@ -19,7 +19,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 
 public final class Runner {
 
@@ -857,7 +856,7 @@ public final class Runner {
     if (null != entryerr) {
       boolean istrue = entryerr instanceof Boolean && (Boolean) entryerr;
 
-      if (istrue || matchval(entryerr, errmessage(err))) {
+      if (istrue || found(flags, index, entry, entryerr, errmessage(err))) {
         Object check = entry.get("match");
         if (null != check) {
           Map<String, Object> base = new LinkedHashMap<>();
@@ -952,7 +951,7 @@ public final class Runner {
                 Util.stringify(val), "absent");
           }
 
-          if (!matchval(val, baseval)) {
+          if (!found(flags, index, entry, val, baseval)) {
             throw fail(
                 flags,
                 index,
@@ -966,32 +965,72 @@ public final class Runner {
         });
   }
 
-  /** Match one leaf: /regex/ or case-insensitive substring for strings. */
+  /**
+   * Match one leaf: a /pattern/ of the subset, or a case-insensitive
+   * substring. A pattern outside the subset is an OmniError.
+   */
   public static boolean matchval(Object check, Object base) {
+    Object verdict = matchleaf(check, base);
+    if (verdict instanceof String) {
+      throw new OmniError("omni: " + verdict);
+    }
+    return (Boolean) verdict;
+  }
+
+  /** Null when the source of a pattern is in the subset, otherwise one sentence. */
+  public static String checkpattern(String source) {
+    return Subset.checkpattern(source);
+  }
+
+  // The runner's own use of a want: a pattern the gate refuses fails the entry.
+  static boolean found(
+      Map<String, Object> flags, int index, Map<String, Object> entry, Object check, Object base) {
+    Object verdict = matchleaf(check, base);
+    if (verdict instanceof String) {
+      throw fail(flags, index, entry, (String) verdict, null, null);
+    }
+    return (Boolean) verdict;
+  }
+
+  // The source of a want that is a pattern: it stands in slashes, with at
+  // least one unit between them and no line end among them.
+  private static String sourceof(String want) {
+    int last = want.length() - 1;
+    if (last < 2 || '/' != want.charAt(0) || '/' != want.charAt(last)) {
+      return null;
+    }
+    for (int at = 1; at < last; at++) {
+      int unit = want.charAt(at);
+      if (0x0a == unit || 0x0d == unit || 0x2028 == unit || 0x2029 == unit) {
+        return null;
+      }
+    }
+    return want.substring(1, last);
+  }
+
+  // Whether the want is found in the value, a Boolean, or the gate's sentence
+  // for a pattern outside the subset, a String.
+  private static Object matchleaf(Object check, Object base) {
     if (Util.deepequal(check, base)) {
       return true;
     }
 
     if (check instanceof String) {
-      String text = (String) check;
+      String want = (String) check;
 
       // An empty want would substring-match anything.
-      if (text.isEmpty()) {
+      if (want.isEmpty()) {
         return false;
       }
 
       String basestr = Util.stringify(base);
 
-      if (2 < text.length() && text.startsWith("/") && text.endsWith("/")) {
-        String pattern = text.substring(1, text.length() - 1);
-        try {
-          return Pattern.compile(pattern).matcher(basestr).find();
-        } catch (RuntimeException err) {
-          return false;
-        }
+      String source = sourceof(want);
+      if (null != source) {
+        return Subset.find(source, basestr);
       }
 
-      return basestr.toLowerCase(Locale.ROOT).contains(text.toLowerCase(Locale.ROOT));
+      return basestr.toLowerCase(Locale.ROOT).contains(want.toLowerCase(Locale.ROOT));
     }
 
     return Util.deepequal(check, base);

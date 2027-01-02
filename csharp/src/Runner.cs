@@ -9,7 +9,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Voxgig.Omni
 {
@@ -890,7 +889,7 @@ namespace Voxgig.Omni
             {
                 bool istrue = entryerr is bool flag && flag;
 
-                if (istrue || MatchVal(entryerr, err.Message))
+                if (istrue || Found(flags, index, entry, entryerr, err.Message))
                 {
                     if (entry.ContainsKey("match") && null != entry["match"])
                     {
@@ -1007,7 +1006,7 @@ namespace Voxgig.Omni
                            Util.Stringify(check), "absent");
             }
 
-            if (MatchVal(check, baseval))
+            if (Found(flags, index, entry, check, baseval))
             {
                 return;
             }
@@ -1016,93 +1015,49 @@ namespace Voxgig.Omni
                        Util.Stringify(check), Util.Stringify(baseval));
         }
 
-        // The canonical's \d and \w are ASCII, and its \b is where a \w meets none.
-        private static string AsciiSet(char name) => name switch
-        {
-            'd' => "0-9",
-            'D' => @"\x00-\x2f\x3a-\uffff",
-            'w' => "A-Za-z0-9_",
-            'W' => @"\x00-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\uffff",
-            _ => null,
-        };
+        private static readonly char[] LINEENDS = { '\n', '\r', '\u2028', '\u2029' };
 
-        private static string Boundary(bool between)
-        {
-            const string word = "[A-Za-z0-9_]";
-            string other = between ? "!" : "=";
-            string same = between ? "=" : "!";
-            return "(?:(?<=" + word + ")(?" + other + word + ")|(?<!" + word + ")(?" + same + word + "))";
-        }
-
-        /// <summary>Spell a pattern's \d, \w and \b, and their opposites, as the canonical reads them.</summary>
-        internal static string AsciiClasses(string source)
-        {
-            var text = new StringBuilder();
-            bool inclass = false;
-            int at = 0;
-            char Ahead(int offset) => at + offset < source.Length ? source[at + offset] : '\0';
-
-            while (at < source.Length)
-            {
-                char ch = source[at++];
-                if ('\\' == ch && at < source.Length)
-                {
-                    char name = source[at++];
-                    string set = AsciiSet(name);
-                    if (null != set && inclass)
-                    {
-                        text.Append(set);
-                        // A hyphen after a class escape starts no range from it,
-                        // and one before a bracket subtracts a class.
-                        if ('-' == Ahead(0) && at + 1 < source.Length && ']' != Ahead(1) && '[' != Ahead(1))
-                        {
-                            text.Append("\\x2d");
-                            at++;
-                        }
-                    }
-                    else if (null != set)
-                    {
-                        text.Append('[').Append(set).Append(']');
-                    }
-                    else if (!inclass && ('b' == name || 'B' == name))
-                    {
-                        text.Append(Boundary('b' == name));
-                    }
-                    else
-                    {
-                        text.Append(ch).Append(name);
-                    }
-                }
-                else if (inclass)
-                {
-                    inclass = ']' != ch;
-                    text.Append(ch);
-                }
-                else if ('[' == ch)
-                {
-                    inclass = true;
-                    text.Append(ch);
-                    // A caret opens a class with it, and a bracket right after is a member.
-                    if ('^' == Ahead(0))
-                    {
-                        text.Append(source[at++]);
-                    }
-                    if (']' == Ahead(0))
-                    {
-                        text.Append(source[at++]);
-                    }
-                }
-                else
-                {
-                    text.Append(ch);
-                }
-            }
-            return text.ToString();
-        }
-
-        /// <summary>Match one leaf: /regex/ or case-insensitive substring for strings.</summary>
+        /// <summary>Match one leaf: /pattern/ or case-insensitive substring. A pattern outside the subset throws.</summary>
         public static bool MatchVal(object check, object base_)
         {
+            bool found = MatchLeaf(check, base_, out string refused);
+            if (null != refused)
+            {
+                throw new OmniError("omni: " + refused);
+            }
+            return found;
+        }
+
+        /// <summary>Null for a source inside the pattern subset, otherwise one sentence that says why not.</summary>
+        public static string CheckPattern(string source) => Pattern.Check(source);
+
+        // The runner's own use of a want: a pattern the gate refuses fails the entry.
+        private static bool Found(Flags flags, int index, object entry, object check, object base_)
+        {
+            bool found = MatchLeaf(check, base_, out string refused);
+            if (null != refused)
+            {
+                throw Fail(flags, index, entry, refused);
+            }
+            return found;
+        }
+
+        // The source of a want that is a pattern, and null for a text.
+        private static string SourceOf(string want)
+        {
+            if (want.Length < 3 || '/' != want[0] || '/' != want[want.Length - 1])
+            {
+                return null;
+            }
+            string source = want.Substring(1, want.Length - 2);
+            return source.IndexOfAny(LINEENDS) < 0 ? source : null;
+        }
+
+        // `refused` is the gate's sentence for a pattern outside the subset.
+        private static bool MatchLeaf(object check, object base_, out string refused)
+        {
+            refused = null;
+
             if (Util.DeepEqual(check, base_))
             {
                 return true;
@@ -1118,21 +1073,10 @@ namespace Voxgig.Omni
 
                 string basestr = Util.Stringify(base_);
 
-                if (2 < text.Length && text.StartsWith("/", StringComparison.Ordinal) &&
-                    text.EndsWith("/", StringComparison.Ordinal))
+                string source = SourceOf(text);
+                if (null != source)
                 {
-                    try
-                    {
-                        string pattern = text.Substring(1, text.Length - 2);
-                        // A pattern that Regex refuses is refused as it stands: spelled
-                        // out, a class escape that ends a range would be one.
-                        _ = new Regex(pattern);
-                        return Regex.IsMatch(basestr, AsciiClasses(pattern));
-                    }
-                    catch (ArgumentException)
-                    {
-                        return false;
-                    }
+                    return Pattern.Find(source, basestr, out refused);
                 }
 
                 return basestr.ToLowerInvariant().Contains(text.ToLowerInvariant());

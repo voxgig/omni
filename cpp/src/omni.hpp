@@ -14,16 +14,15 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
-#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
-#include <regex>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "json.hpp"
+#include "pattern.hpp"
 #include "util.hpp"
 
 namespace omni {
@@ -367,8 +366,28 @@ inline Json resolvewaits(const Flags& flags, const Json& origset) {
   return waits;
 }
 
-// Match one leaf: /regex/ or case-insensitive substring for strings.
-inline bool matchval(const Json& check, const Json& base) {
+// Is the want a pattern: a slash at both ends, and between them at least one
+// unit and no line end? Each of those is the same bytes wherever it stands in
+// a text, so the bytes answer for the units.
+inline bool ispattern(const std::string& want) {
+  if (3 > want.size() || '/' != want.front() || '/' != want.back()) {
+    return false;
+  }
+  for (size_t at = 1; at + 1 < want.size(); at++) {
+    if ('\n' == want[at] || '\r' == want[at]) {
+      return false;
+    }
+    if (at + 3 < want.size() && '\xE2' == want[at] && '\x80' == want[at + 1] &&
+        ('\xA8' == want[at + 2] || '\xA9' == want[at + 2])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Whether the want is found in the value. For a pattern outside the subset
+// the answer is no, and `said` is the gate's sentence.
+inline bool matchleaf(const Json& check, const Json& base, std::optional<std::string>& said) {
   if (deepequal(check, base)) {
     return true;
   }
@@ -392,17 +411,10 @@ inline bool matchval(const Json& check, const Json& base) {
       return base.isstr() && base.strval.empty();
     }
 
-    if (2 < text.size() && '/' == text.front() && '/' == text.back()) {
-      try {
-        // A std::regex is made with the global locale, whose classes and
-        // ranges then decide what it matches.
-        std::regex pattern;
-        pattern.imbue(std::locale::classic());
-        pattern.assign(text.substr(1, text.size() - 2), std::regex::ECMAScript);
-        return std::regex_search(basestr, pattern);
-      } catch (const std::regex_error&) {
-        return false;
-      }
+    if (ispattern(text)) {
+      const std::string source = text.substr(1, text.size() - 2);
+      said = checkpattern(source);
+      return !said && subset::Program(source).find(subset::units(basestr));
     }
 
     // ASCII's lower case: tolower follows the locale, and in Turkish leaves 'I' as it is.
@@ -418,6 +430,28 @@ inline bool matchval(const Json& check, const Json& base) {
   }
 
   return deepequal(want, base);
+}
+
+// Match one leaf: /pattern/ or case-insensitive substring for strings. A
+// pattern outside the subset is an OmniError that holds the gate's sentence.
+inline bool matchval(const Json& check, const Json& base) {
+  std::optional<std::string> said;
+  const bool verdict = matchleaf(check, base, said);
+  if (said) {
+    throw OmniError("omni: " + *said);
+  }
+  return verdict;
+}
+
+// The runner's own use of a want: a pattern the gate refuses fails the entry.
+inline bool found(const Flags& flags, size_t index, const Json& entry, const Json& check,
+                  const Json& base) {
+  std::optional<std::string> said;
+  const bool verdict = matchleaf(check, base, said);
+  if (said) {
+    throw fail(flags, index, entry, *said);
+  }
+  return verdict;
 }
 
 // Check that every leaf of `check` is present, and matches, in `base`.
@@ -499,7 +533,7 @@ inline void matchcheck(const Flags& flags, size_t index, const Json& entry, cons
     throw fail(flags, index, entry, "match failed at " + where, &expected, &actual);
   }
 
-  if (matchval(check, baseval)) {
+  if (found(flags, index, entry, check, baseval)) {
     return;
   }
 
@@ -812,7 +846,7 @@ class RunPack {
     if (!entryerr.isnone()) {
       bool istrue = entryerr.isbool() && entryerr.boolval;
 
-      if (istrue || matchval(entryerr, Json::str(message))) {
+      if (istrue || found(flags, index, entry, entryerr, Json::str(message))) {
         Json check = entry.get("match");
         if (!check.isnone()) {
           Json base = Json::map();

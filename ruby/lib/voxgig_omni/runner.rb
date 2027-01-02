@@ -6,6 +6,7 @@
 require 'json'
 
 require_relative 'util'
+require_relative 'pattern'
 
 module VoxgigOmni
   # The newest spec format version this runner understands. A spec with no
@@ -391,7 +392,7 @@ module VoxgigOmni
       entryerr = entry['err']
 
       unless entryerr.nil?
-        if entryerr == true || matchval(entryerr, errmessage(err))
+        if entryerr == true || found(flags, index, entry, entryerr, errmessage(err))
           unless entry['match'].nil?
             match(flags, index, entry, entry['match'],
                   { 'in' => entry['in'], 'out' => entry['res'], 'ctx' => entry['ctx'],
@@ -469,7 +470,7 @@ module VoxgigOmni
                        U.stringify(val), 'absent')
           end
 
-          unless matchval(val, baseval)
+          unless found(flags, index, entry, val, baseval)
             raise fail(flags, index, entry, 'match failed at ' + at.call(path),
                        U.stringify(val), U.stringify(baseval))
           end
@@ -481,8 +482,41 @@ module VoxgigOmni
       U.walk(U.clone(check), apply)
     end
 
+    # Nothing when the source is in the pattern subset, otherwise one sentence
+    # that says why not. It never raises.
+    def checkpattern(source)
+      Pattern.checkpattern(source)
+    end
+
     # Match one leaf: /regex/ or case-insensitive substring for strings.
     def matchval(check, base)
+      verdict = matchleaf(check, base)
+      raise OmniError, 'omni: ' + verdict if verdict.is_a?(String)
+
+      verdict
+    end
+
+    # The runner's own use of a want: a pattern the gate refuses fails the entry.
+    def found(flags, index, entry, check, base)
+      verdict = matchleaf(check, base)
+      raise fail(flags, index, entry, verdict) if verdict.is_a?(String)
+
+      verdict
+    end
+
+    # The source of a want that is a pattern: it stands in slashes, with at
+    # least one unit between them and no line end among them.
+    def sourceof(want)
+      src = U.units(want)
+      return nil if src.length < 3 || src[0] != 0x2f || src[-1] != 0x2f
+      return nil if src.any? { |unit| [0x0a, 0x0d, 0x2028, 0x2029].include?(unit) }
+
+      want.byteslice(1, want.bytesize - 2)
+    end
+
+    # Whether the want is found in the value, or the gate's sentence for a
+    # pattern outside the subset.
+    def matchleaf(check, base)
       return true if U.deepequal(check, base)
 
       want = check
@@ -495,12 +529,12 @@ module VoxgigOmni
         # everything, so `match:{out:""}` (or `err:""`) would accept any value.
         return base == '' if want == ''
 
-        basestr = U.stringify(base)
+        basestr = U.astext(U.stringify(base))
 
-        rem = want.match(%r{^/(.+)/$}m)
-        return !Regexp.new(rem[1]).match(basestr).nil? if rem
+        source = sourceof(want)
+        return Pattern.search(source, basestr) unless source.nil?
 
-        return basestr.downcase.include?(want.downcase)
+        return basestr.downcase.include?(U.astext(want).downcase)
       end
 
       return true if want.is_a?(Proc) || want.is_a?(Method)

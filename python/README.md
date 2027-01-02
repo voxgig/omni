@@ -28,17 +28,23 @@ failing entry as a *failure* rather than an error.
 |---|---|
 | `voxgig_omni/runner.py` | the runner |
 | `voxgig_omni/util.py` | clone, deep equality, path lookup, walk, stringify |
+| `voxgig_omni/pattern.py` | the pattern subset: the gate `checkpattern`, and the pattern `re` is handed |
 | `voxgig_omni/__init__.py` | the public API |
 | `tests/fib.py` | the system under test |
 | `tests/test_fib.py` | the shared conformance suite |
 
+`voxgig_omni/runner.py` imports `voxgig_omni/pattern.py`, so a consumer that
+copies this port's files takes that file too.
+
 ## Notes
 
 - Standard library only.
-- `re` provides `/pattern/` matching. Its `\d`, `\w` and `\b` take every
-  digit and letter Unicode has, where the canonical port takes ASCII's
-  alone, so the runner spells those three out before `re` compiles a
-  pattern: `\w` does not match `é`.
+- `re` matches a `/pattern/`, though never the one the author wrote.
+  `checkpattern` takes the source first: one outside the subset is refused
+  with one sentence, which `matchval` raises as an `OmniError`. From a
+  source inside it the runner writes a new pattern, with every class as
+  explicit ranges, and hands `re` the text as UTF-16 code units. So `\w`
+  does not match `é`, and `.` takes half of a character past the BMP.
 - `bool` is a subclass of `int` in Python, so `deepequal` and `isnum`
   check for booleans first: `True` never equals `1`.
 - Python has no `undefined`, so absence is the `ABSENT` singleton in

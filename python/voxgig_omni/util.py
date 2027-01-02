@@ -192,6 +192,12 @@ def _quote(val: str) -> str:
     return ''.join(out)
 
 
+def _unitorder(key: Any) -> bytes:
+    """Where a key stands among a map's: its UTF-16 units, so a key past the
+    BMP comes before one from U+E000 up, as the canonical sorts them."""
+    return str(key).encode('utf-16-be', 'surrogatepass')
+
+
 def jsonstr(val: Any, seen: set | None = None) -> str:
     """Compact JSON text with map keys sorted, identical in every port.
 
@@ -228,7 +234,7 @@ def jsonstr(val: Any, seen: set | None = None) -> str:
                 '{'
                 + ','.join(
                     _quote(str(key)) + ':' + jsonstr(val[key], seen)
-                    for key in sorted(val.keys()))
+                    for key in sorted(val.keys(), key=_unitorder))
                 + '}'
             )
         seen.discard(id(val))
