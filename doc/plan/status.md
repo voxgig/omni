@@ -1,28 +1,33 @@
 # Status — where the next session starts
 
 Live snapshot: the first three paragraphs under "In flight" are current as of
-2027-01-01, and the rest of that section as of 2026-10-16; everything from
+2027-01-02, and the rest of that section as of 2026-10-16; everything from
 "Pick up first" on was last reviewed 2026-08-25 and is kept as it stood then,
-but for two notes dated 2027-01-01 under "Known defects". The register in [`progress.md`](progress.md) is the
-per-item authority and [`handover.md`](handover.md) is the durable record;
-this file says what is in flight right now, what is blocked on a human, and
-what to pick up first. Update it at the end of a session, or delete it once it
-goes stale — a wrong status file is worse than none.
+but for two notes dated 2027-01-01 and 2027-01-02 under "Known defects". The
+register in [`progress.md`](progress.md) is the per-item authority and
+[`handover.md`](handover.md) is the durable record; this file says what is in
+flight right now, what is blocked on a human, and what to pick up first.
+Update it at the end of a session, or delete it once it goes stale — a wrong
+status file is worse than none.
 
 
 ## In flight
 
-**In flight: the pattern subset, register 4.36 to 4.44.** A `/pattern/` want
-is held to one stated subset (`DOCS.md` §2.8) by a gate, `checkpattern`, that
-every port is to carry. The canonical, javascript and dart carry it, with the
-section `pattern` of `spec/ext.aon` (295 entries) and
-`tools/check-spec-patterns.js` in `make spec-check`. The other twenty ports are
-awaited, and `make parity` reports `checkpattern` missing in each until it
-lands. Rows 4.36, 4.37 and 4.39 to 4.43 are `IN PROGRESS`; 4.38, the fold of a
-text want past ASCII, waits for a decision; 4.44 is `DONE`. The round changes
-the two npm ports: `checkpattern` is a new export, and a pattern outside the
-subset is refused where it was handed to `RegExp` as written. No version is
-changed for it.
+**Nothing is in flight.** The pattern subset, register 4.36 to 4.44, merged in
+the pull request that changed this sentence. A `/pattern/` want is held to one
+stated subset (`DOCS.md` §2.8) by a gate, `checkpattern`, which every port but
+boru carries, and inside the subset each port answers as the canonical's
+`RegExp` does, over UTF-16 units, up to the limits of an engine that §9 gives.
+`spec/ext.aon` holds 339 entries for it in the section `pattern`, and
+`tools/check-spec-patterns.js`, which `make spec-check` and CI both run, reads
+the wants of a compiled spec. Rows 4.36, 4.37 and 4.39 to 4.44 are `DONE`.
+**Row 4.38 waits for a decision:** how a text want is folded past ASCII, where
+fifteen ports part from `toLowerCase()`. boru is held and has no gate. Three
+things reach a consumer. A pattern outside the subset fails its entry with the
+gate's sentence, where it went to an engine as written. A perl subject is
+handed characters where it was handed bytes, and voxgig/struct's perl bridge
+has to stop decoding them (row 4.39). And a consumer that copies a port by
+file takes one file more in fifteen of them, which each port's README names.
 
 **Released: 0.3.0, on 2026-12-15.** `@voxgig/omni` and `@voxgig/omni-js` 0.3.0
 are on npm, each with a SLSA v1 provenance attestation, and the tags
@@ -35,18 +40,19 @@ go, rust and lean have no v0.3.0 tag: neither row changed them. Nothing under
 `typescript/` or `javascript/` differs between that tag and the merge of pull
 request 102.
 
-**Unreleased: register 4.21 to 4.35.** Rows 4.21 and 4.22 merged in pull
+**Unreleased: register 4.21 to 4.44.** Rows 4.21 and 4.22 merged in pull
 request 86 and rows 4.23 and 4.24 in pull request 89, both on 2026-12-28; rows
 4.25 to 4.30 in pull request 96 on 2026-12-30; rows 4.31 to 4.35 in pull
-request 102 on 2027-01-01. They change shipped code in the ports each row
-names: how a number is read and written, how a text want is folded, and how a
-pattern is matched. Among those ports are the five that release by tag: go,
-rust, lean, clojure and dart have each changed since their newest tag.
-Every omni PR through
-#102 is merged. (No `main`
-hash here on purpose: this file is the starting point for the next session, and
-a tip recorded in the same commit that moves the tip is false the moment it
-merges.)
+request 102 on 2027-01-01; rows 4.36 to 4.44 in the one that the first
+paragraph of this section means. They change shipped code in the ports each
+row names: how a number is read and written, how a text want is folded, how a
+pattern is matched, and the order of a map's keys in a text. Rows 4.36 to 4.44
+change the two npm ports: `checkpattern` is a new export of each. Among the
+ports changed are the five that release by tag: go, rust, lean, clojure and
+dart have each changed since their newest tag. No version is changed yet.
+Every omni PR through #102 is merged. (No `main` hash here on purpose: this
+file is the starting point for the next session, and a tip recorded in the
+same commit that moves the tip is false the moment it merges.)
 
 **voxgig/struct, as of 2026-08-25 and not re-checked since:** nothing was open,
 and the port migration was finished: all sixteen
@@ -287,12 +293,13 @@ findings still carry open, measurable work:
   Go/Java/Swift/Elixir/Clojure.
 - **OM-5** — catastrophic regex backtracking, with no step limit or
   memoisation in the reference engine (`rust/src/regex.rs`) or its lua peer.
-  **2027-01-01:** register 4.36 is the answer once it lands in those ports. A
-  pattern is held to a subset whose counts are bounded, and the eight ports
-  with an engine of their own are to carry one step matcher that neither
-  backtracks nor recurses on the text. Three engines of a port's language
-  keep a limit of their own on a long text (PCRE, `java.util.regex`,
-  `NSRegularExpression`); `DOCS.md` §9 states it, and no entry pins it.
+  **2027-01-02:** register 4.36 answers it in those two and in the six other
+  ports with an engine of their own. A pattern is held to a subset whose
+  counts are bounded, and the eight carry one step matcher that neither
+  backtracks nor recurses on the text. The ports that hand a pattern to their
+  language's engine keep that engine's backtracking and its limits, the
+  canonical among them; `DOCS.md` §9 gives the limits that were measured, and
+  no entry pins one.
 
 Only **OM-1** is closed outright. Either give the four register rows or
 record why they are `DECIDED-NO`; leaving them in a design note only is how
