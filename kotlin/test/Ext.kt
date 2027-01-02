@@ -301,6 +301,45 @@ fun extsuite() {
         }
     }
 
+    testcase("a pattern, or a text, that the engine gives up on fails its entry, and the run goes on") {
+        val text = "a" + "x".repeat(1_000_000) + "b"
+        val subject: Subject = { args ->
+            val n = args[0].asnum ?: 0.0
+            if (n < 0) {
+                throw IllegalArgumentException(text)
+            }
+            if (0.0 == n) Json.str(text) else args[0]
+        }
+
+        for (source in listOf("a?".repeat(100_000), "(a|x)*b")) {
+            val want = "/$source/"
+            val refused = "pattern the engine refuses: $want"
+            checked(source, null)
+            raises("omni: $refused") { matchval(Json.str(want), Json.str(text)) }
+
+            val R = extrunner(
+                v1(
+                    """["wait"]""",
+                    """[{"in":-1,"err":"$want"},{"in":-1,"err":true,"match":{"err":{"message":"$want"}}},""" +
+                        """{"in":0,"match":{"out":"$want"}},{"in":-1,"err":"$want","wait":{"cause":"engine#1"}},""" +
+                        """{"in":1,"out":1}]""",
+                ),
+            )
+            val all = runCatching { R.runsetflags(R.set("g"), Flags(all = true), subject) }.exceptionOrNull()
+            val allmsg = (all as? OmniError)?.message ?: ""
+            val named = (0..2).all { "fib[$it]: $refused\n" in allmsg }
+            if (!allmsg.startsWith("omni: fib: 3 of 5 entries failed\n") || !named) {
+                throw IllegalStateException("omni: with all, got [${allmsg.take(200)}]")
+            }
+
+            val first = runCatching { R.runset(R.set("g"), subject) }.exceptionOrNull()
+            val firstmsg = (first as? OmniError)?.message ?: ""
+            if (!firstmsg.startsWith("omni: fib[0]: $refused\n")) {
+                throw IllegalStateException("omni: without all, got [${firstmsg.take(200)}]")
+            }
+        }
+    }
+
     testcase("matchval raises on a pattern outside the subset") {
         raises("omni: $OUTSIDE$LAZY at 2: /a+?/") { matchval(Json.str("/a+?/"), Json.str("aa")) }
         raises("omni: ${OUTSIDE}a { that opens no count (write \\{) at 1: /a{,3}/") {

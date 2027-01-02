@@ -88,7 +88,7 @@ namespace Voxgig.Omni
             return Read(source, out _);
         }
 
-        /// <summary>Whether a source's pattern is found in a text. A refused source gives its sentence.</summary>
+        /// <summary>Whether a source's pattern is found in a text, with one sentence where the gate or the engine refuses it.</summary>
         internal static bool Find(string source, string text, out string refused)
         {
             refused = Read(source, out Node root);
@@ -96,7 +96,16 @@ namespace Voxgig.Omni
             {
                 return false;
             }
-            return new Regex(Emit(root), RegexOptions.CultureInvariant).IsMatch(text);
+            string written = Emit(root);
+            try
+            {
+                return new Regex(written, RegexOptions.CultureInvariant).IsMatch(text);
+            }
+            catch (Exception err) when (err is RegexMatchTimeoutException or ArgumentException)
+            {
+                refused = "pattern the engine refuses: /" + source + "/";
+                return false;
+            }
         }
 
         private static string Read(string source, out Node root)

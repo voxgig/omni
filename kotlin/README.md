@@ -49,5 +49,9 @@ port's files takes that file too.
   refused with one sentence: `matchval` throws it in an `OmniError`, and
   the runner fails the entry with it. The subset is in `DOCS.md`, section
   2.8.
+- `java.util.regex` uses the stack of the thread that calls it, and can run
+  out of it on a long pattern or a long text. `matchval` and the runner then
+  answer in the same way, with `pattern the engine refuses: /<source>/`. A
+  thread with a larger stack goes further.
 - `Json.Absent` is a variant of the value model, so "absent" and "null" are
   distinct.

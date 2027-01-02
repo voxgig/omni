@@ -448,6 +448,57 @@ public final class ExtTest {
     FibTest.require(first.startsWith("omni: " + lazy), "without all, got [" + first + "]");
   }
 
+  static void enginelimits() throws Exception {
+    String text = "a" + "x".repeat(1_000_000) + "b";
+    Subject subject =
+        args -> {
+          double n = ((Number) args[0]).doubleValue();
+          if (n < 0) {
+            throw new IllegalArgumentException(text);
+          }
+          return 0 == n ? text : args[0];
+        };
+
+    for (String source : new String[] {"a?".repeat(100_000), "(a|x)*b"}) {
+      String want = "/" + source + "/";
+      String refused = "pattern the engine refuses: " + want;
+      checked(source, null);
+      raises(() -> Runner.matchval(want, text), "omni: " + refused);
+
+      RunPack R =
+          runner(
+              v1(
+                  list("wait"),
+                  map("in", -1.0, "err", want),
+                  map("in", -1.0, "err", true, "match", map("err", map("message", want))),
+                  map("in", 0.0, "match", map("out", want)),
+                  map("in", -1.0, "err", want, "wait", map("cause", "engine#1")),
+                  map("in", 1.0, "out", 1.0)));
+
+      String all = "";
+      try {
+        R.runsetflags(R.set("g"), Runner.flags("all", true), subject);
+      } catch (OmniError err) {
+        all = err.getMessage();
+      }
+      FibTest.require(
+          all.startsWith("omni: fib: 3 of 5 entries failed\n"), "with all, " + all.length());
+      for (int index = 0; index < 3; index++) {
+        FibTest.require(
+            all.contains("fib[" + index + "]: " + refused + "\n"), "with all, entry " + index);
+      }
+
+      String first = "";
+      try {
+        R.runset(R.set("g"), subject);
+      } catch (OmniError err) {
+        first = err.getMessage();
+      }
+      FibTest.require(
+          first.startsWith("omni: fib[0]: " + refused + "\n"), "without all, " + first.length());
+    }
+  }
+
   static void testcase(String name, FibTest.Body body) {
     if (null != only && !name.equals(only)) {
       return;
@@ -616,6 +667,9 @@ public final class ExtTest {
     testcase(
         "an entry whose want is a pattern outside the subset fails, with the gate's sentence",
         ExtTest::outsideentry);
+    testcase(
+        "a pattern, or a text, that the engine gives up on fails its entry, and the run goes on",
+        ExtTest::enginelimits);
 
     testcase("matchval raises on a pattern outside the subset", ExtTest::matchvalraises);
     testcase("equality and the form of a want come before the gate", ExtTest::formbeforegate);

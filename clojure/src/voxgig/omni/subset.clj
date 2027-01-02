@@ -6,7 +6,7 @@
 (ns voxgig.omni.subset
   (:refer-clojure :exclude [complement find])
   (:import [java.util Locale]
-           [java.util.regex Pattern]))
+           [java.util.regex Pattern PatternSyntaxException]))
 
 (def ^:private MAXCOUNT 1000)
 (def ^:private MAXDEPTH 50)
@@ -433,7 +433,11 @@
     (catch clojure.lang.ExceptionInfo err
       (outside err source))))
 
-;; Whether the source's pattern is found anywhere in the text, or the gate's sentence.
+(defn- enginerefuses [source]
+  (str "pattern the engine refuses: /" source "/"))
+
+;; Whether the source's pattern is found anywhere in the text, or one sentence
+;; where the gate or the engine refuses it.
 (defn find [source text]
   (let [tree (try
                (parse source)
@@ -441,4 +445,9 @@
                  (outside err source)))]
     (if (string? tree)
       tree
-      (.find (.matcher (Pattern/compile (emit tree)) ^String (maptext text))))))
+      (let [^String written (emit tree)
+            ^String mapped (maptext text)]
+        (try
+          (.find (.matcher (Pattern/compile written) mapped))
+          (catch PatternSyntaxException _ (enginerefuses source))
+          (catch StackOverflowError _ (enginerefuses source)))))))

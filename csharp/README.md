@@ -52,6 +52,9 @@ port's files takes that file too.
   `Runner.CheckPattern` returns it, and `null` for a source inside,
   `Runner.MatchVal` throws it in an `OmniError`, and the runner fails the
   entry with it. The subset is in `DOCS.md`, section 2.8.
+- Where the program gives `Regex` a time limit for the whole process,
+  `REGEX_DEFAULT_MATCH_TIMEOUT`, a match that outlasts it is refused in the
+  same way, with `pattern the engine refuses: /<source>/`.
 - A C# string is UTF-16, as a JavaScript string is, so a pattern and a
   text are read by the same units. Half of a character past the BMP is a
   unit like any other in a text, and is refused in a source.

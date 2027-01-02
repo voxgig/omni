@@ -138,8 +138,8 @@
         (when-not (some #{\newline \return \u2028 \u2029} source)
           source)))))
 
-;; Whether the want is found in the value: true, false, or the gate's
-;; sentence for a pattern outside the subset.
+;; Whether the want is found in the value: true, false, or one sentence for a
+;; pattern that is refused.
 (defn- matchleaf [check base]
   (if (u/deepequal check base)
     true
@@ -161,7 +161,7 @@
         :else (u/deepequal want base)))))
 
 ;; Match one leaf: a /pattern/ of the subset, or a case-insensitive
-;; substring. A pattern outside the subset is an omni-error.
+;; substring. A pattern that is refused is an omni-error.
 (defn matchval [check base]
   (let [verdict (matchleaf check base)]
     (if (string? verdict)
@@ -204,7 +204,7 @@
                   "\n  entry:    " (u/stringify (entrysummary entry)))]
      (omni-error msg entry))))
 
-;; The runner's own use of a want: a pattern the gate refuses fails the entry.
+;; The runner's own use of a want: a pattern that is refused fails the entry.
 (defn- found [label index entry check base]
   (let [verdict (matchleaf check base)]
     (if (string? verdict)

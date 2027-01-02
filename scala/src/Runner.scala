@@ -166,7 +166,7 @@ object Runner:
     Option(err.getMessage).getOrElse(err.getClass.getSimpleName)
 
   /** Match one leaf: a /pattern/ of the subset, or a case-insensitive
-    * substring. A pattern outside the subset is an OmniError.
+    * substring. A pattern that is refused is an OmniError.
     */
   def matchval(check: Json, base: Json): Boolean =
     matchleaf(check, base) match
@@ -188,8 +188,8 @@ object Runner:
   private def islineend(unit: Char): Boolean =
     0x0a == unit || 0x0d == unit || 0x2028 == unit || 0x2029 == unit
 
-  // Whether the want is found in the value, on the right, or the gate's
-  // sentence for a pattern outside the subset, on the left.
+  // Whether the want is found in the value, on the right, or one sentence for
+  // a pattern that is refused, on the left.
   private[omni] def matchleaf(check: Json, base: Json): Either[String, Boolean] =
     if deepequal(check, base) then return Right(true)
 
@@ -679,7 +679,7 @@ class RunPack(
             Some(stringify(leaf)), Some(stringify(baseval)),
           )
 
-  // The runner's own use of a want: a pattern the gate refuses fails the entry.
+  // The runner's own use of a want: a pattern that is refused fails the entry.
   private def found(label: String, index: Int, entry: Json, check: Json, base: Json): Boolean =
     Runner.matchleaf(check, base) match
       case Left(sentence) => throw fail(label, index, entry, sentence)

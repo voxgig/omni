@@ -173,7 +173,7 @@ fun errmessage(err: Throwable): String = err.message ?: (err::class.simpleName ?
 
 /**
  * Match one leaf: a /pattern/ of the subset, or a case-insensitive
- * substring. A pattern outside the subset is an OmniError.
+ * substring. A pattern that is refused is an OmniError.
  */
 fun matchval(check: Json, base: Json): Boolean =
     when (val verdict = matchleaf(check, base)) {
@@ -200,8 +200,8 @@ private fun sourceof(want: String): String? {
     return want.substring(1, last)
 }
 
-// Whether the want is found in the value, a Boolean, or the gate's sentence
-// for a pattern outside the subset, a String.
+// Whether the want is found in the value, a Boolean, or one sentence for a
+// pattern that is refused, a String.
 private fun matchleaf(check: Json, base: Json): Any {
     if (deepequal(check, base)) {
         return true
@@ -690,7 +690,7 @@ class RunPack(
         )
     }
 
-    // The runner's own use of a want: a pattern the gate refuses fails the entry.
+    // The runner's own use of a want: a pattern that is refused fails the entry.
     private fun found(label: String, index: Int, entry: Json, check: Json, base: Json): Boolean =
         when (val verdict = matchleaf(check, base)) {
             is String -> throw fail(label, index, entry, verdict)

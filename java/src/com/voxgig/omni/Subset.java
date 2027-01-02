@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 final class Subset {
 
@@ -97,7 +98,10 @@ final class Subset {
     return null;
   }
 
-  /** Whether the source's pattern is found anywhere in the text, or the gate's sentence. */
+  /**
+   * Whether the source's pattern is found anywhere in the text, or one
+   * sentence where the gate or the engine refuses it.
+   */
   static Object find(String source, String text) {
     Node root;
     try {
@@ -105,7 +109,13 @@ final class Subset {
     } catch (Refusal refusal) {
       return sentence(refusal, source);
     }
-    return Pattern.compile(emit(root)).matcher(maptext(text)).find();
+    String written = emit(root);
+    String mapped = maptext(text);
+    try {
+      return Pattern.compile(written).matcher(mapped).find();
+    } catch (PatternSyntaxException | StackOverflowError err) {
+      return "pattern the engine refuses: /" + source + "/";
+    }
   }
 
   private static String sentence(Refusal refusal, String source) {

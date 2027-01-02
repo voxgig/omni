@@ -577,7 +577,7 @@ function matchval(check: Json, base: Json): boolean {
   return verdict
 }
 
-// The runner's own use of a want: a pattern the gate refuses fails the entry.
+// The runner's own use of a want: a pattern that is refused fails the entry.
 function found(flags: Flags, index: number, entry: Json, check: Json, base: Json): boolean {
   const verdict = matchleaf(check, base)
   if ('string' === typeof verdict) {
@@ -586,8 +586,18 @@ function found(flags: Flags, index: number, entry: Json, check: Json, base: Json
   return verdict
 }
 
-// Whether the want is found in the value, or the gate's sentence for a
-// pattern outside the subset.
+// Whether the engine finds the pattern in the text, or one sentence where it
+// gives up on either.
+function search(source: string, text: string): boolean | string {
+  try {
+    return new RegExp(source).test(text)
+  } catch {
+    return 'pattern the engine refuses: /' + source + '/'
+  }
+}
+
+// Whether the want is found in the value, or one sentence for a pattern that
+// is refused.
 function matchleaf(check: Json, base: Json): boolean | string {
   if (check === base) {
     return true
@@ -613,7 +623,7 @@ function matchleaf(check: Json, base: Json): boolean | string {
 
     const rem = want.match(/^\/(.+)\/$/)
     if (rem) {
-      return checkpattern(rem[1]) ?? new RegExp(rem[1]).test(basestr)
+      return checkpattern(rem[1]) ?? search(rem[1], basestr)
     }
 
     return basestr.toLowerCase().includes(want.toLowerCase())

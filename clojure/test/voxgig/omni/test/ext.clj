@@ -149,6 +149,38 @@
     (when-not (string/starts-with? alone (str "omni: " lazyline))
       (throw (IllegalStateException. (str "omni: without all, got [" alone "]"))))))
 
+(defn- enginelimits []
+  (let [text (str "a" (string/join (repeat 1000000 "x")) "b")
+        subject (fn [[n]]
+                  (cond
+                    (neg? n) (throw (IllegalArgumentException. ^String text))
+                    (zero? n) text
+                    :else n))
+        message (fn [run]
+                  (try
+                    (run)
+                    ""
+                    (catch clojure.lang.ExceptionInfo err
+                      (if (runner/omni-error? err) (ex-message err) (throw err)))))]
+    (doseq [source [(string/join (repeat 100000 "a?")) "(a|x)*b"]]
+      (let [want (str "/" source "/")
+            refused (str "pattern the engine refuses: " want)
+            R (extrunner (v1 ["wait"] [{"in" -1.0 "err" want}
+                                       {"in" -1.0 "err" true "match" {"err" {"message" want}}}
+                                       {"in" 0.0 "match" {"out" want}}
+                                       {"in" -1.0 "err" want "wait" {"cause" "engine#1"}}
+                                       {"in" 1.0 "out" 1.0}]))
+            _ (checked source nil)
+            _ (raises (str "omni: " refused) #(runner/matchval want text))
+            all (message #((:runsetflags R) (g R) {:all true} subject))
+            alone (message #((:runset R) (g R) subject))]
+        (when-not (and (string/starts-with? all "omni: fib: 3 of 5 entries failed\n")
+                       (every? #(string/includes? all (str "fib[" % "]: " refused "\n")) [0 1 2]))
+          (throw (IllegalStateException. (str "omni: with all, got " (count all) " characters"))))
+        (when-not (string/starts-with? alone (str "omni: fib[0]: " refused "\n"))
+          (throw (IllegalStateException.
+                  (str "omni: without all, got " (count alone) " characters"))))))))
+
 (defn- matchvalraises []
   (raises (str "omni: " OUTSIDE LAZY " at 2: /a+?/")
           #(runner/matchval "/a+?/" "aa"))
@@ -358,6 +390,8 @@
    ["ext: all reports every failure at once" allfailures]
    ["ext: an entry whose want is a pattern outside the subset fails, with the gate's sentence"
     outsideentry]
+   ["ext: a pattern, or a text, that the engine gives up on fails its entry, and the run goes on"
+    enginelimits]
    ["ext: matchval raises on a pattern outside the subset" matchvalraises]
    ["ext: equality and the form of a want come before the gate" formbeforegate]
    ["ext: checkpattern answers with nothing or one sentence" checkpatternanswers]

@@ -1017,7 +1017,7 @@ namespace Voxgig.Omni
 
         private static readonly char[] LINEENDS = { '\n', '\r', '\u2028', '\u2029' };
 
-        /// <summary>Match one leaf: /pattern/ or case-insensitive substring. A pattern outside the subset throws.</summary>
+        /// <summary>Match one leaf: /pattern/ or case-insensitive substring. A pattern that is refused throws.</summary>
         public static bool MatchVal(object check, object base_)
         {
             bool found = MatchLeaf(check, base_, out string refused);
@@ -1031,7 +1031,7 @@ namespace Voxgig.Omni
         /// <summary>Null for a source inside the pattern subset, otherwise one sentence that says why not.</summary>
         public static string CheckPattern(string source) => Pattern.Check(source);
 
-        // The runner's own use of a want: a pattern the gate refuses fails the entry.
+        // The runner's own use of a want: a pattern that is refused fails the entry.
         private static bool Found(Flags flags, int index, object entry, object check, object base_)
         {
             bool found = MatchLeaf(check, base_, out string refused);
@@ -1053,7 +1053,7 @@ namespace Voxgig.Omni
             return source.IndexOfAny(LINEENDS) < 0 ? source : null;
         }
 
-        // `refused` is the gate's sentence for a pattern outside the subset.
+        // `refused` is one sentence for a pattern that is refused, or null.
         private static bool MatchLeaf(object check, object base_, out string refused)
         {
             refused = null;

@@ -496,7 +496,7 @@ module VoxgigOmni
       verdict
     end
 
-    # The runner's own use of a want: a pattern the gate refuses fails the entry.
+    # The runner's own use of a want: a pattern that is refused fails the entry.
     def found(flags, index, entry, check, base)
       verdict = matchleaf(check, base)
       raise fail(flags, index, entry, verdict) if verdict.is_a?(String)
@@ -514,8 +514,8 @@ module VoxgigOmni
       want.byteslice(1, want.bytesize - 2)
     end
 
-    # Whether the want is found in the value, or the gate's sentence for a
-    # pattern outside the subset.
+    # Whether the want is found in the value, or one sentence for a pattern
+    # that is refused.
     def matchleaf(check, base)
       return true if U.deepequal(check, base)
 

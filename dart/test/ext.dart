@@ -329,6 +329,37 @@ void extrunnersuite() {
     same(true, all.contains(count));
     same(true, refusal(() => R.runset(R.set('g'), FIB)).startsWith('omni: $lazy'));
   });
+
+  testcase('a pattern, or a text, that the engine gives up on fails its entry, and the run goes on', () {
+    final long = 'a${'x' * 20000000}c';
+    dynamic subject(List<dynamic> args) {
+      final n = args[0] as num;
+      if (n < 0) {
+        throw Exception(long);
+      }
+      return 0 == n ? long : n;
+    }
+
+    for (final source in ['a' * 100000, r'^a(x|y)*b$']) {
+      final refused = 'pattern the engine refuses: /$source/';
+      same(null, checkpattern(source));
+      same('omni: $refused', refusal(() => matchval('/$source/', long)));
+
+      final R = extrunner(v1(['wait'], [
+        {'in': -1, 'err': '/$source/'},
+        {'in': -1, 'err': true, 'match': {'err': {'message': '/$source/'}}},
+        {'in': 0, 'match': {'out': '/$source/'}},
+        {'in': -1, 'err': '/$source/', 'wait': {'cause': 'engine#1'}},
+        {'in': 1, 'out': 1},
+      ]));
+      final all = refusal(() => R.runsetflags(R.set('g'), const Flags(all: true), subject));
+      same(true, all.startsWith('omni: fib: 3 of 5 entries failed\n'));
+      for (final index in [0, 1, 2]) {
+        same(true, all.contains('fib[$index]: $refused\n'));
+      }
+      same(true, refusal(() => R.runset(R.set('g'), subject)).startsWith('omni: fib[0]: $refused\n'));
+    }
+  });
 }
 
 const String OUTSIDE = 'pattern outside the subset: ';

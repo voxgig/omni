@@ -967,7 +967,7 @@ public final class Runner {
 
   /**
    * Match one leaf: a /pattern/ of the subset, or a case-insensitive
-   * substring. A pattern outside the subset is an OmniError.
+   * substring. A pattern that is refused is an OmniError.
    */
   public static boolean matchval(Object check, Object base) {
     Object verdict = matchleaf(check, base);
@@ -982,7 +982,7 @@ public final class Runner {
     return Subset.checkpattern(source);
   }
 
-  // The runner's own use of a want: a pattern the gate refuses fails the entry.
+  // The runner's own use of a want: a pattern that is refused fails the entry.
   static boolean found(
       Map<String, Object> flags, int index, Map<String, Object> entry, Object check, Object base) {
     Object verdict = matchleaf(check, base);
@@ -1008,8 +1008,8 @@ public final class Runner {
     return want.substring(1, last);
   }
 
-  // Whether the want is found in the value, a Boolean, or the gate's sentence
-  // for a pattern outside the subset, a String.
+  // Whether the want is found in the value, a Boolean, or one sentence for a
+  // pattern that is refused, a String.
   private static Object matchleaf(Object check, Object base) {
     if (Util.deepequal(check, base)) {
       return true;

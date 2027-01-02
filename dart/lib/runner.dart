@@ -317,8 +317,20 @@ String? _sourceof(String want) {
   return want.substring(1, want.length - 1);
 }
 
-// Whether the want is found in the value, or the gate's sentence for a
-// pattern outside the subset.
+// Whether the engine finds the pattern in the text, or one sentence where it
+// gives up on either.
+Object _search(String source, String text) {
+  try {
+    return RegExp(source).hasMatch(text);
+  } on FormatException {
+    return 'pattern the engine refuses: /$source/';
+  } on StackOverflowError {
+    return 'pattern the engine refuses: /$source/';
+  }
+}
+
+// Whether the want is found in the value, or one sentence for a pattern that
+// is refused.
 Object _matchleaf(dynamic check, dynamic base) {
   if (deepequal(check, base)) {
     return true;
@@ -343,7 +355,7 @@ Object _matchleaf(dynamic check, dynamic base) {
 
     final source = _sourceof(want);
     if (null != source) {
-      return checkpattern(source) ?? RegExp(source).hasMatch(basestr);
+      return checkpattern(source) ?? _search(source, basestr);
     }
 
     return basestr.toLowerCase().contains(want.toLowerCase());
@@ -812,7 +824,7 @@ class RunPack {
         stringify(check), stringify(baseval));
   }
 
-  // The runner's own use of a want: a pattern the gate refuses fails the entry.
+  // The runner's own use of a want: a pattern that is refused fails the entry.
   bool _found(String label, int index, Map entry, dynamic check, dynamic base) {
     final verdict = _matchleaf(check, base);
     if (verdict is String) {

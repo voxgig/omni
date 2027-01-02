@@ -244,6 +244,35 @@ describe('ext runner', () => {
     await assert.rejects(() => R.runset(R.spec.g, fib), (err) =>
       err instanceof OmniError && err.message.startsWith('omni: ' + lazy))
   })
+
+  test('a pattern, or a text, that the engine gives up on fails its entry, and the run goes on', async () => {
+    const long = 'a' + 'x'.repeat(20000000) + 'c'
+    const subject = (n) => {
+      if (n < 0) {
+        throw new Error(long)
+      }
+      return 0 === n ? long : n
+    }
+    for (const want of ['/' + 'a'.repeat(100000) + '/', '/^a(x|y)*b$/']) {
+      const refused = 'pattern the engine refuses: ' + want
+      assert.strictEqual(checkpattern(want.slice(1, -1)), undefined)
+      assert.throws(() => matchval(want, long), (err) =>
+        err instanceof OmniError && 'omni: ' + refused === err.message)
+
+      const R = await runner(v1(['wait'], [
+        { in: -1, err: want },
+        { in: -1, err: true, match: { err: { message: want } } },
+        { in: 0, match: { out: want } },
+        { in: -1, err: want, wait: { cause: 'engine#1' } },
+        { in: 1, out: 1 },
+      ]))
+      await assert.rejects(() => R.runsetflags(R.spec.g, { all: true }, subject), (err) =>
+        err instanceof OmniError && err.message.startsWith('omni: fib: 3 of 5 entries failed\n') &&
+        [0, 1, 2].every((index) => err.message.includes('fib[' + index + ']: ' + refused + '\n')))
+      await assert.rejects(() => R.runset(R.spec.g, subject), (err) =>
+        err instanceof OmniError && err.message.startsWith('omni: fib[0]: ' + refused + '\n'))
+    }
+  })
 })
 
 const OUTSIDE = 'pattern outside the subset: '
