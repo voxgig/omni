@@ -836,8 +836,11 @@ func matchleaf(check any, base any) (bool, string) {
 	}
 
 	want := check
+	if UNDEFMARK == want || NULLMARK == want {
+		want = nil
+	}
 
-	if nil == want {
+	if nil == want || IsAbsent(want) {
 		return nil == base || IsAbsent(base) || NULLMARK == base, ""
 	}
 

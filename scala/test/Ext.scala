@@ -92,9 +92,12 @@ object Ext:
     throw IllegalStateException(s"omni: expected an OmniError: $message")
 
   def found(want: String, value: String, expected: Boolean): Unit =
-    val got = Runner.matchval(Json.str(want), Json.str(value))
+    found(Json.str(want), Json.str(value), expected)
+
+  def found(want: Json, value: Json, expected: Boolean): Unit =
+    val got = Runner.matchval(want, value)
     if expected != got then
-      val pair = Util.jsonstr(Json.list(Json.str(want), Json.str(value)))
+      val pair = Util.jsonstr(Json.list(want, value))
       throw IllegalStateException(s"omni: matchval $pair gave $got")
 
   // No sentence stands for a source inside the subset.
@@ -356,6 +359,16 @@ object Ext:
       found("/a\u2028+?/", "x/A\u2028+?/x", true)
       found("/a\u2029+?/", "x/A\u2029+?/x", true)
       found("//", "a//b", true)
+    }
+
+    testcase("a want that is a mark stands for null, and is no text") {
+      for want <- List(Json.str("__NULL__"), Json.str("__UNDEF__"), Json.Null, Json.Absent) do
+        for base <- List(Json.Null, Json.Absent, Json.str("__NULL__")) do found(want, base, true)
+        for text <- List("", "null", "a __null__ b", "a __undef__ b") do
+          found(want, Json.str(text), false)
+        found(want, Json.num(0.0), false)
+        found(want, Json.Bool(false), false)
+      found(Json.Null, Json.str("__UNDEF__"), false)
     }
 
     testcase("checkpattern answers with nothing or one sentence") {

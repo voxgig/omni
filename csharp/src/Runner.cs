@@ -1063,6 +1063,12 @@ namespace Voxgig.Omni
                 return true;
             }
 
+            // Either mark stands for null here.
+            if (null == check || Util.IsAbsent(check) || Util.UNDEFMARK.Equals(check) || Util.NULLMARK.Equals(check))
+            {
+                return null == base_ || Util.IsAbsent(base_) || Util.NULLMARK.Equals(base_);
+            }
+
             if (check is string text)
             {
                 // An empty want would substring-match anything.

@@ -193,6 +193,10 @@ object Runner:
   private[omni] def matchleaf(check: Json, base: Json): Either[String, Boolean] =
     if deepequal(check, base) then return Right(true)
 
+    // Either mark stands for null here.
+    if check.isnone || check.asstr.exists(text => UNDEFMARK == text || NULLMARK == text) then
+      return Right(base.isnone || base.asstr.contains(NULLMARK))
+
     check.asstr match
       case Some(want) =>
         // An empty want would substring-match anything.

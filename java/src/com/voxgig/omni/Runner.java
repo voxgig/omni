@@ -1015,6 +1015,11 @@ public final class Runner {
       return true;
     }
 
+    // Either mark stands for null here.
+    if (null == check || Util.isabsent(check) || UNDEFMARK.equals(check) || NULLMARK.equals(check)) {
+      return null == base || Util.isabsent(base) || NULLMARK.equals(base);
+    }
+
     if (check instanceof String) {
       String want = (String) check;
 

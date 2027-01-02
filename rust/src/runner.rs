@@ -1005,7 +1005,10 @@ fn matchleaf(check: &Json, base: &Json) -> Result<bool, String> {
         return Ok(true);
     }
 
-    let want = check.clone();
+    let want = match check.asstr() {
+        Some(UNDEFMARK | NULLMARK) => Json::Null,
+        _ => check.clone(),
+    };
 
     if want.isnone() {
         return Ok(base.isnone() || Some(NULLMARK) == base.asstr());

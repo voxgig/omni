@@ -24,6 +24,7 @@ primary: fib: {
   wait: set: [
     { in: 5, out: 5 }
     { id: 'ext/wait#held', doc: true, in: 6, out: 9, wait: { cause: 'omni-spec#held' } }
+    { in: 'a __null__ b', err: '__NULL__', wait: { cause: 'omni-spec#mark' } }
     { in: 7, out: 13 }
   ]
 }
@@ -267,6 +268,19 @@ primary: pattern: {
     { fn: 'matchval', args: ['Z', 'a to z'], out: true }
     { fn: 'matchval', args: ['[a-z]', 'A'], out: false }
     { fn: 'matchval', args: ['.', 'a'], out: false }
+  ]
+
+
+  mark: set: [
+    { fn: 'matchval', args: ['__NULL__', 'a __null__ b'], out: false }
+    { fn: 'matchval', args: ['__NULL__', '__NULL__'], out: true }
+    { fn: 'matchval', args: ['__NULL__', '__UNDEF__'], out: false }
+    { fn: 'matchval', args: ['__NULL__', ''], out: false }
+    { fn: 'matchval', args: ['__UNDEF__', 'a __undef__ b'], out: false }
+    { fn: 'matchval', args: ['__UNDEF__', '__NULL__'], out: true }
+    { fn: 'matchval', args: ['__UNDEF__', '__UNDEF__'], out: true }
+    { fn: 'matchval', args: ['a __NULL__ b', 'xa __null__ bx'], out: true }
+    { fn: 'matchval', args: ['__EXISTS__', 'a __exists__ b'], out: true }
   ]
 
 

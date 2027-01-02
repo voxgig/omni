@@ -602,8 +602,9 @@ sub matchleaf {
     return 1 if deepequal( $check, $base );
 
     my $want = $check;
+    $want = undef if defined $want && !ref $want && ( UNDEFMARK eq $want || NULLMARK eq $want );
 
-    if ( !defined $want ) {
+    if ( !defined $want || isabsent($want) ) {
         return 1 if !defined $base || isabsent($base);
         return ( !ref($base) && $base eq NULLMARK ) ? 1 : 0;
     }

@@ -268,6 +268,18 @@ describe('pattern', () => {
     assert.strictEqual(matchval('//', 'a//b'), true)
   })
 
+  test('a want that is a mark stands for null, and is no text', () => {
+    for (const want of ['__NULL__', '__UNDEF__', null, undefined]) {
+      for (const base of [null, undefined, '__NULL__']) {
+        assert.strictEqual(matchval(want, base), true)
+      }
+      for (const base of ['', 'null', 'a __null__ b', 'a __undef__ b', 0, false]) {
+        assert.strictEqual(matchval(want, base), false)
+      }
+    }
+    assert.strictEqual(matchval(null, '__UNDEF__'), false)
+  })
+
   test('checkpattern answers with nothing or one sentence', () => {
     assert.strictEqual(checkpattern('a+'), undefined)
     assert.strictEqual(checkpattern('a+?'), lazy)

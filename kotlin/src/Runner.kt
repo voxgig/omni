@@ -208,6 +208,12 @@ private fun matchleaf(check: Json, base: Json): Any {
     }
 
     val want = check.asstr
+
+    // Either mark stands for null here.
+    if (check.isnone || UNDEFMARK == want || NULLMARK == want) {
+        return base.isnone || NULLMARK == base.asstr
+    }
+
     if (null != want) {
         // An empty want would substring-match anything.
         if (want.isEmpty()) {

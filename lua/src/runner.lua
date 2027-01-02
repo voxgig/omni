@@ -270,6 +270,9 @@ local function matchleaf(check, base)
   end
 
   local want = check
+  if u.UNDEFMARK == want or u.NULLMARK == want then
+    want = u.NULL
+  end
 
   if u.isnone(want) then
     return u.isnone(base) or u.NULLMARK == base

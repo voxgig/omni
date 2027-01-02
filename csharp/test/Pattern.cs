@@ -60,6 +60,22 @@ internal static partial class Program
             ExpectFound("//", "a//b", true);
         });
 
+        TestCase("pattern: a want that is a mark stands for null, and is no text", () =>
+        {
+            foreach (object want in new object[] { "__NULL__", "__UNDEF__", null, Absent.Mark })
+            {
+                foreach (object value in new object[] { null, Absent.Mark, "__NULL__" })
+                {
+                    ExpectFound(want, value, true);
+                }
+                foreach (object value in new object[] { "", "null", "a __null__ b", "a __undef__ b", 0.0, false })
+                {
+                    ExpectFound(want, value, false);
+                }
+            }
+            ExpectFound(null, "__UNDEF__", false);
+        });
+
         TestCase("pattern: CheckPattern answers with null or one sentence", () =>
         {
             ExpectGate("a+", null);

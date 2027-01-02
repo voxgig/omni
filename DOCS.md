@@ -169,6 +169,13 @@ values.
   expression of the subset in [2.8](#28-patterns).
 - any other string - case-insensitive substring of the error message.
 
+A sentinel ([2.3](#23-sentinels)) is no text to look for. `"__NULL__"` and
+`"__UNDEF__"` both stand for null here, and no error message is null: an
+entry with either as its `err` fails whatever the message says, unless the
+message is itself one of the two strings. Write `true` where any error will
+do. `"__EXISTS__"` has its meaning inside `match` alone, and is a text here
+like any other.
+
 If no error occurs, the entry fails with `expected error did not occur`.
 If an error occurs where none was expected, the entry fails with
 `unexpected error`.

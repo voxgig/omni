@@ -106,11 +106,13 @@ private fun raises(message: String, run: () -> Unit) {
     throw IllegalStateException("omni: expected an OmniError: $message")
 }
 
-private fun found(want: String, value: String, expected: Boolean) {
-    val pair = Json.list(Json.str(want), Json.str(value))
-    val got = matchval(Json.str(want), Json.str(value))
+private fun found(want: String, value: String, expected: Boolean) =
+    found(Json.str(want), Json.str(value), expected)
+
+private fun found(want: Json, value: Json, expected: Boolean) {
+    val got = matchval(want, value)
     if (expected != got) {
-        throw IllegalStateException("omni: matchval ${jsonstr(pair)} gave $got")
+        throw IllegalStateException("omni: matchval ${jsonstr(Json.list(want, value))} gave $got")
     }
 }
 
@@ -314,6 +316,20 @@ fun extsuite() {
         found("/a\u2028+?/", "x/A\u2028+?/x", true)
         found("/a\u2029+?/", "x/A\u2029+?/x", true)
         found("//", "a//b", true)
+    }
+
+    testcase("a want that is a mark stands for null, and is no text") {
+        for (want in listOf(Json.str("__NULL__"), Json.str("__UNDEF__"), Json.Null, Json.Absent)) {
+            for (base in listOf(Json.Null, Json.Absent, Json.str("__NULL__"))) {
+                found(want, base, true)
+            }
+            for (text in listOf("", "null", "a __null__ b", "a __undef__ b")) {
+                found(want, Json.str(text), false)
+            }
+            found(want, Json.num(0.0), false)
+            found(want, Json.Bool(false), false)
+        }
+        found(Json.Null, Json.str("__UNDEF__"), false)
     }
 
     testcase("checkpattern answers with nothing or one sentence") {

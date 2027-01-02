@@ -11,7 +11,7 @@ use File::Basename qw(dirname);
 use File::Spec;
 use File::Temp ();
 use JSON::PP ();
-use Test::More tests => 31;
+use Test::More tests => 32;
 
 use Voxgig::Omni::Runner qw(makeRunner CAPABILITIES);
 use Fib qw(fib fibinfo fibrange fibseq);
@@ -366,6 +366,19 @@ subtest 'equality and the form of a want come before the gate' => sub {
     );
     plan tests => scalar @rows;
     is( answer(@$_), 1, shown( $_->[0] ) . ' is found in ' . shown( $_->[1] ) ) for @rows;
+};
+
+subtest 'a want that is a mark stands for null, and is no text' => sub {
+    my $ABSENT = Voxgig::Omni::Util::ABSENT();
+    my $json   = \&Voxgig::Omni::Util::jsonstr;
+    plan tests => 37;
+    for my $want ( '__NULL__', '__UNDEF__', undef, $ABSENT ) {
+        is( answer( $want, $_ ), 1, $json->($want) . ' is found in ' . $json->($_) )
+          for undef, $ABSENT, '__NULL__';
+        is( answer( $want, $_ ), 0, $json->($want) . ' is not found in ' . $json->($_) )
+          for '', 'null', 'a __null__ b', 'a __undef__ b', 0, JSON::PP::false();
+    }
+    is( answer( undef, '__UNDEF__' ), 0, 'null is not found in the other mark' );
 };
 
 subtest 'checkpattern answers with nothing or one sentence' => sub {

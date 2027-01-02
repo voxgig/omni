@@ -4,6 +4,7 @@
 // The capability suite: spec/ext.json requires ctxargs, fn and wait, and
 // every port that carries them runs it, beside the runner flag `all`.
 
+import com.voxgig.omni.Json;
 import com.voxgig.omni.Runner;
 import com.voxgig.omni.Runner.OmniError;
 import com.voxgig.omni.Runner.Provider;
@@ -274,7 +275,7 @@ public final class ExtTest {
     throw new IllegalStateException("omni: expected an OmniError: " + message);
   }
 
-  static void found(String want, Object value, boolean expected) {
+  static void found(Object want, Object value, boolean expected) {
     boolean got = Runner.matchval(want, value);
     FibTest.require(
         expected == got, "matchval " + Util.jsonstr(list(want, value)) + " gave " + got);
@@ -304,6 +305,19 @@ public final class ExtTest {
     found("/a\u2028+?/", "x/A\u2028+?/x", true);
     found("/a\u2029+?/", "x/A\u2029+?/x", true);
     found("//", "a//b", true);
+  }
+
+  static void markisnull() {
+    for (Object want : new Object[] {"__NULL__", "__UNDEF__", null, Json.ABSENT}) {
+      for (Object base : new Object[] {null, Json.ABSENT, "__NULL__"}) {
+        found(want, base, true);
+      }
+      for (Object base :
+          new Object[] {"", "null", "a __null__ b", "a __undef__ b", 0.0, false}) {
+        found(want, base, false);
+      }
+    }
+    found(null, "__UNDEF__", false);
   }
 
   static void checkpatternanswers() {
@@ -605,6 +619,7 @@ public final class ExtTest {
 
     testcase("matchval raises on a pattern outside the subset", ExtTest::matchvalraises);
     testcase("equality and the form of a want come before the gate", ExtTest::formbeforegate);
+    testcase("a want that is a mark stands for null, and is no text", ExtTest::markisnull);
     testcase("checkpattern answers with nothing or one sentence", ExtTest::checkpatternanswers);
     testcase(
         "half of a character past the BMP is outside, wherever it stands", ExtTest::halfoutside);

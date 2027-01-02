@@ -94,6 +94,13 @@
             }
           },
           {
+            "err": "__NULL__",
+            "in": "a __null__ b",
+            "wait": {
+              "cause": "omni-spec#mark"
+            }
+          },
+          {
             "in": 7,
             "out": 13
           }
@@ -1647,6 +1654,82 @@
                 "f": 2,
                 "é": 3
               }
+            ],
+            "fn": "matchval",
+            "out": true
+          }
+        ]
+      },
+      "mark": {
+        "set": [
+          {
+            "args": [
+              "__NULL__",
+              "a __null__ b"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "__NULL__",
+              "__NULL__"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "__NULL__",
+              "__UNDEF__"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "__NULL__",
+              ""
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "__UNDEF__",
+              "a __undef__ b"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "__UNDEF__",
+              "__NULL__"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "__UNDEF__",
+              "__UNDEF__"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "a __NULL__ b",
+              "xa __null__ bx"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "__EXISTS__",
+              "a __exists__ b"
             ],
             "fn": "matchval",
             "out": true

@@ -20,7 +20,7 @@ const LAZY = OUTSIDE + "a lazy quantifier (the greedy one matches the same texts
 func expectfound(t *testing.T, want any, base any, expected bool) {
 	t.Helper()
 	if got := omni.MatchVal(want, base); expected != got {
-		t.Errorf("MatchVal(%q, %q) = %v, expected %v", want, base, got, expected)
+		t.Errorf("MatchVal(%#v, %#v) = %v, expected %v", want, base, got, expected)
 	}
 }
 
@@ -112,6 +112,18 @@ func TestPattern(t *testing.T) {
 		expectfound(t, "/a\u2028+?/", "x/A\u2028+?/x", true)
 		expectfound(t, "/a\u2029+?/", "x/A\u2029+?/x", true)
 		expectfound(t, "//", "a//b", true)
+	})
+
+	t.Run("a want that is a mark stands for null, and is no text", func(t *testing.T) {
+		for _, want := range []any{omni.NULLMARK, omni.UNDEFMARK, nil, omni.ABSENT} {
+			for _, base := range []any{nil, omni.ABSENT, omni.NULLMARK} {
+				expectfound(t, want, base, true)
+			}
+			for _, base := range []any{"", "null", "a __null__ b", "a __undef__ b", 0.0, false} {
+				expectfound(t, want, base, false)
+			}
+		}
+		expectfound(t, nil, omni.UNDEFMARK, false)
 	})
 
 	t.Run("CheckPattern answers with nothing or one sentence", func(t *testing.T) {
