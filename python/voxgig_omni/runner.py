@@ -13,6 +13,7 @@ from .util import (
     ABSENT,
     EXISTSMARK,
     NULLMARK,
+    PASTRANGE,
     UNDEFMARK,
     clone,
     deepequal,
@@ -23,6 +24,7 @@ from .util import (
     isnum,
     pathify,
     stringify,
+    textof,
     walk,
 )
 
@@ -57,10 +59,6 @@ class OmniError(AssertionError):
     def __init__(self, message: str, entry: Any = None):
         super().__init__(message)
         self.entry = entry
-
-
-# From this magnitude up a whole number rounds to a double that is not finite.
-PASTRANGE = 2**1024 - 2**970
 
 
 def _whole(text: str) -> Any:
@@ -314,7 +312,7 @@ def errify(err: Any) -> dict:
     if isinstance(err, BaseException):
         out = {key: val for key, val in vars(err).items() if not key.startswith('_')}
         out['name'] = type(err).__name__
-        out['message'] = str(err)
+        out['message'] = textof(err)
         return out
     # An error-SHAPED plain map ({name, message, ...}) carries its fields
     # into the base the same way an exception's attributes do - collapsing
@@ -323,7 +321,7 @@ def errify(err: Any) -> dict:
         out = {'name': 'Error'}
         out.update(err)
         return out
-    return {'name': 'Error', 'message': str(err)}
+    return {'name': 'Error', 'message': textof(err)}
 
 
 def errbase(err: Any, provider: Any) -> dict:
@@ -335,7 +333,7 @@ def errbase(err: Any, provider: Any) -> dict:
 def errmessage(err: Any) -> str:
     if isinstance(err, dict) and isinstance(err.get('message'), str):
         return err['message']
-    return str(err)
+    return textof(err)
 
 
 def entryref(flags: dict, index: int, entry: Any) -> str:

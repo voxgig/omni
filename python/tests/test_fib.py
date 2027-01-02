@@ -5,8 +5,10 @@
 # groups, from the same spec/fib.json, against the same fib library.
 
 import os
+import sys
 import tempfile
 import unittest
+from fractions import Fraction
 
 from voxgig_omni import OmniError, deepequal, makeRunner, matchval
 from voxgig_omni.runner import loadspec
@@ -338,6 +340,102 @@ class TestPastTheRange(unittest.TestCase):
         self.assertEqual('{"list":[' + ','.join(want) + ']}', jsonstr(spec))
         self.assertEqual(float('inf'), spec['list'][3])
         self.assertEqual(float('-inf'), spec['list'][4])
+
+
+LONG = 10**5000
+
+
+class Counted(Exception):
+    """An error that carries a number."""
+
+    def __init__(self, count):
+        super().__init__('too many')
+        self.count = count
+
+
+class TestLongWhole(unittest.TestCase):
+    """Python refuses to write a whole number of more digits than a limit of the
+    process. The runner writes one past the double range as null, and leaves
+    the limit as it finds it."""
+
+    def test_a_whole_number_past_the_range_is_null(self):
+        edge = 2**1024 - 2**970
+        for val, want in [
+            (2**63, '9223372036854775808'),
+            (-(2**63) - 1, '-9223372036854775809'),
+            (edge - 1, str(edge - 1)),
+            (1 - edge, str(1 - edge)),
+            (edge, 'null'),
+            (-edge, 'null'),
+            (10**4299, 'null'),
+            (10**4300, 'null'),
+            (-LONG, 'null'),
+        ]:
+            self.assertEqual(want, numstr(val))
+            self.assertEqual('{"a":[' + want + ']}', jsonstr({'a': [val]}))
+
+    def test_such_a_number_fails_its_own_entry_and_no_other(self):
+        def gives(val):
+            return lambda *_args: val
+
+        def raises(err):
+            def subject(*_args):
+                raise err
+            return subject
+
+        def counts(arg):
+            arg['n'] = LONG
+
+        # An error's text is Python's to write, and a Python with no limit does.
+        try:
+            own = str(KeyError(LONG))
+        except ValueError:
+            own = 'null'
+
+        hook = {'errify': lambda err: {'name': 'Error', 'message': 'no', 'count': -LONG}}
+        errcount = {'in': 1, 'err': True, 'match': {'err': {'count': 7}}}
+        before = getattr(sys, 'get_int_max_str_digits', int)()
+
+        for subject, entry, provider, reason in [
+            (gives(LONG), {'in': 1, 'out': 1}, {},
+             'result mismatch\n  expected: 1\n  actual:   null\n'),
+            (gives({'a': -LONG}), {'in': 1, 'match': {'out': {'a': 'x'}}}, {},
+             'match failed at out.a\n  expected: x\n  actual:   null\n'),
+            (gives({LONG: 1}), {'in': 1, 'out': 1}, {},
+             'result mismatch\n  expected: 1\n  actual:   {"null":1}\n'),
+            (gives(Fraction(LONG, 7)), {'in': 1, 'out': 1}, {},
+             'result mismatch\n  expected: 1\n  actual:   ' +
+             ('"null"' if 'null' == own else jsonstr(str(Fraction(LONG, 7)))) + '\n'),
+            # Python's own refusal speaks of a limit, and is no error of the subject's.
+            (gives(LONG), {'in': 1, 'err': 'limit'}, {},
+             'expected error did not occur\n  expected: limit\n  actual:   null\n'),
+            (counts, {'args': [{'n': 1}], 'match': {'args': [{'n': 7}]}}, {},
+             'match failed at args.0.n\n  expected: 7\n  actual:   null\n'),
+            (raises(Counted(LONG)), errcount, {},
+             'match failed at err.count\n  expected: 7\n  actual:   null\n'),
+            (raises(Counted(1)), errcount, hook,
+             'match failed at err.count\n  expected: 7\n  actual:   null\n'),
+            (raises(KeyError(LONG)), {'in': 1, 'out': 1}, {},
+             'unexpected error\n  actual:   ' + own + '\n'),
+            (raises(KeyError(LONG)), {'in': 1, 'err': True, 'match': {'err': {'message': 'x'}}}, {},
+             'match failed at err.message\n  expected: x\n  actual:   ' + own + '\n'),
+        ]:
+            later = []
+
+            def both(*args, subject=subject, later=later):
+                if args == ('later',):
+                    later.append(1)
+                    return 2
+                return subject(*args)
+
+            spec = {'t': {'g': {'set': [entry, {'in': 'later', 'out': 2}]}}}
+            R = makeRunner(spec, provider)('t')
+            with self.assertRaises(OmniError) as caught:
+                R['runsetflags'](R['spec']['g'], {'all': True}, both)
+            self.assertIn('omni: t: 1 of 2 entries failed\nomni: t[0]: ' + reason, str(caught.exception))
+            self.assertEqual([1], later)
+
+        self.assertEqual(before, getattr(sys, 'get_int_max_str_digits', int)())
 
 
 class TestNotJson(unittest.TestCase):

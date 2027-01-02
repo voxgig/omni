@@ -56,7 +56,7 @@ pub fn isnone(val: Maybe) bool {
 
 pub fn isnum(val: Maybe) bool {
     const entry = val orelse return false;
-    return .integer == entry or .float == entry;
+    return .integer == entry or .float == entry or .number_string == entry;
 }
 
 pub fn isstr(val: Maybe) bool {
@@ -68,6 +68,8 @@ pub fn asnum(val: Maybe) ?f64 {
     return switch (entry) {
         .integer => |num| @floatFromInt(num),
         .float => |num| num,
+        // The text that std.json keeps of a number it has no narrower tag for.
+        .number_string => |text| std.fmt.parseFloat(f64, text) catch std.math.nan(f64),
         else => null,
     };
 }
