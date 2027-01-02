@@ -1017,7 +1017,7 @@ namespace Voxgig.Omni
 
         private static readonly char[] LINEENDS = { '\n', '\r', '\u2028', '\u2029' };
 
-        /// <summary>Match one leaf: /pattern/ or case-insensitive substring. A pattern that is refused throws.</summary>
+        /// <summary>Match one leaf: for a string, a /pattern/, or a substring that ignores the case of A to Z. A pattern that is refused throws.</summary>
         public static bool MatchVal(object check, object base_)
         {
             bool found = MatchLeaf(check, base_, out string refused);
@@ -1053,6 +1053,20 @@ namespace Voxgig.Omni
             return source.IndexOfAny(LINEENDS) < 0 ? source : null;
         }
 
+        // A to Z in lower case, and every other letter as it stands.
+        private static string Fold(string text)
+        {
+            char[] units = text.ToCharArray();
+            for (int at = 0; at < units.Length; at++)
+            {
+                if ('A' <= units[at] && units[at] <= 'Z')
+                {
+                    units[at] += (char)('a' - 'A');
+                }
+            }
+            return new string(units);
+        }
+
         // `refused` is one sentence for a pattern that is refused, or null.
         private static bool MatchLeaf(object check, object base_, out string refused)
         {
@@ -1085,7 +1099,7 @@ namespace Voxgig.Omni
                     return Pattern.Find(source, basestr, out refused);
                 }
 
-                return basestr.ToLowerInvariant().Contains(text.ToLowerInvariant());
+                return Fold(basestr).Contains(Fold(text), StringComparison.Ordinal);
             }
 
             return Util.DeepEqual(check, base_);

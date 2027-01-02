@@ -791,8 +791,9 @@ private def matchleaf (check base : Val) : Except String Bool :=
         | none => pure ((basestr.toLower.splitOn text.toLower).length > 1)
       | none => pure (deepequal want base)
 
-/-- Match one leaf: /pattern/ or case-insensitive substring for strings. A
-pattern outside the subset is found in nothing: `checkpattern` says why. -/
+/-- Match one leaf: for a string, a /pattern/, or a substring that ignores the
+case of A to Z. A pattern outside the subset is found in nothing:
+`checkpattern` says why. -/
 def matchval (check base : Val) : Bool :=
   match matchleaf check base with
   | .ok verdict => verdict

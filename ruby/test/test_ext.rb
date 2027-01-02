@@ -293,9 +293,9 @@ end
 class TestExtPattern < Minitest::Test
   R = VoxgigOmni::Runner
 
-  # The bytes of a text, a want, and whether the want is found. A run of
-  # bytes that is no UTF-8 is read as one U+FFFD, and the byte that ended
-  # the run is read again.
+  # The bytes of a text, a want, and whether the want is found. A pattern
+  # reads a run of bytes that is no UTF-8 as one U+FFFD, and the byte that
+  # ended the run again. A want that is a text is searched for by its bytes.
   ILLFORMED = [
     ['41', '/^\u0041$/', true],
     ['7F', '/^\u007f$/', true],
@@ -349,7 +349,11 @@ class TestExtPattern < Minitest::Test
     ['41 FF 42', '/^AB$/', false],
     ['41 FF 42', 'b', true],
     ['C3', 'a', false],
-    ['F0 9F 98', 'x', false]
+    ['F0 9F 98', 'x', false],
+    ['C3 41', 'a', true],
+    ['41 FF 42', "\xFFb", true],
+    ['E2 82', "\uFFFD", false],
+    ['FF', "\xFE", false]
   ].freeze
 
   def raises(want, base, sentence)

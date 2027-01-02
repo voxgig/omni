@@ -1431,8 +1431,9 @@ fn patterngate() anyerror!?[]const u8 {
     return if (omni.regex.find(ALLOC, "a+", "caab")) null else "omni: a+ was not found in caab";
 }
 
-// Each text is its bytes, and each want says what units it is read as: an
-// ill-formed run is one U+FFFD, and the byte that ended it is read again.
+// Each text is its bytes, and each pattern says what units it is read as: an
+// ill-formed run is one U+FFFD, and the byte that ended it is read again. A
+// want that is a text is searched for by its bytes.
 fn patternbytes() anyerror!?[]const u8 {
     const rows = [_]struct { []const u8, []const u8, bool }{
         .{ "\x41", "/^\\u0041$/", true },
@@ -1491,6 +1492,10 @@ fn patternbytes() anyerror!?[]const u8 {
         .{ "\x41\xff\x42", "b", true },
         .{ "\xc3", "a", false },
         .{ "\xf0\x9f\x98", "x", false },
+        .{ "\xc3\x41", "a", true },
+        .{ "\x41\xff\x42", "\xffb", true },
+        .{ "\xe2\x82", "\xef\xbf\xbd", false },
+        .{ "\xff", "\xfe", false },
     };
 
     for (rows) |row| {

@@ -1368,6 +1368,564 @@
             ],
             "fn": "matchval",
             "out": false
+          },
+          {
+            "args": [
+              "AZ",
+              "az"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "az",
+              "AZ"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "IO",
+              "io"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "i",
+              "I"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "I",
+              "i"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "@",
+              "`"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "`",
+              "@"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "[",
+              "{"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "{",
+              "["
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "é",
+              "café"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "É",
+              "CAFÉ"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "CAFé",
+              "un café"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "É",
+              "café"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "é",
+              "CAFÉ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "CAFÉ",
+              "un café"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ÉTÉ",
+              "été"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "xé",
+              "XéY"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "XÉ",
+              "xé"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ß",
+              "SS"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "SS",
+              "ß"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ẞ",
+              "ß"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ÿ",
+              "Ÿ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "µ",
+              "Μ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ας",
+              "ΑΣ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ασ",
+              "ΑΣ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "σ",
+              "Σ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ς",
+              "Σ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ΟΔΥΣΣΕΎΣ",
+              "οδυσσεύς"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ΟΔΥΣΣΕΎΣ",
+              "x ΟΔΥΣΣΕΎΣ"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "i",
+              "İ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "i̇",
+              "İ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "İ",
+              "i"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "İ",
+              "i̇"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "İ",
+              "xİ"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "ı",
+              "I"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "I",
+              "ı"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "i",
+              "ı"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "k",
+              "K"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "K",
+              "k"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "å",
+              "Å"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "s",
+              "ſ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ſ",
+              "S"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "é",
+              "é"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "é",
+              "é"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "E",
+              "é"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "́",
+              "é"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "É",
+              "xé"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "é",
+              "xÉ"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "Ж",
+              "ж"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ꭰ",
+              "Ꭰ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "Ꭰ",
+              "ꭰ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ა",
+              "Ა"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "Ა",
+              "ა"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "𐐨",
+              "𐐀"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "𐐀",
+              "𐐨"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "Ａ",
+              "ａ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ⓐ",
+              "Ⓐ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "ⅰ",
+              "Ⅰ"
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "A😀",
+              "a😀b"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "😀B",
+              "a😀b"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "👨",
+              "👨‍👩"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "‍",
+              "👨‍👩"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "🇫",
+              "🇫🇷"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "\r",
+              "a\r\nb"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "\n",
+              "a\r\nb"
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "\"A\":",
+              {
+                "a": 1
+              }
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "É",
+              {
+                "é": 1
+              }
+            ],
+            "fn": "matchval",
+            "out": false
+          },
+          {
+            "args": [
+              "é",
+              {
+                "é": 1
+              }
+            ],
+            "fn": "matchval",
+            "out": true
+          },
+          {
+            "args": [
+              "TRUE",
+              true
+            ],
+            "fn": "matchval",
+            "out": true
           }
         ]
       },

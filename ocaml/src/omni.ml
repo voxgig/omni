@@ -1240,7 +1240,8 @@ let matchleaf check base =
           Ok (wlen = 0 || search 0))
       | None -> Ok (deepequal want base)
 
-(* Match one leaf: /regex/ or case-insensitive substring for strings. *)
+(* Match one leaf: for a string, a /pattern/, or a substring that ignores the
+   case of A to Z. *)
 let matchval check base =
   match matchleaf check base with
   | Ok verdict -> verdict

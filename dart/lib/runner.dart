@@ -293,7 +293,8 @@ dynamic nullmodifier(dynamic val, List<String> path) {
   return val;
 }
 
-/// Match one leaf: /regex/ or case-insensitive substring for strings.
+/// Match one leaf: for a string, a /pattern/, or a substring that ignores the
+/// case of A to Z.
 bool matchval(dynamic check, dynamic base) {
   final verdict = _matchleaf(check, base);
   if (verdict is String) {
@@ -329,6 +330,10 @@ Object _search(String source, String text) {
   }
 }
 
+// A to Z in lower case, and every other letter as it stands.
+String _fold(String text) => String.fromCharCodes(
+    text.codeUnits.map((unit) => 0x41 <= unit && unit <= 0x5a ? unit + 0x20 : unit));
+
 // Whether the want is found in the value, or one sentence for a pattern that
 // is refused.
 Object _matchleaf(dynamic check, dynamic base) {
@@ -358,7 +363,7 @@ Object _matchleaf(dynamic check, dynamic base) {
       return checkpattern(source) ?? _search(source, basestr);
     }
 
-    return basestr.toLowerCase().contains(want.toLowerCase());
+    return _fold(basestr).contains(_fold(want));
   }
 
   return deepequal(want, base);

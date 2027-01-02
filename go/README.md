@@ -79,4 +79,5 @@ takes that file too.
 - A pattern and a text are read by UTF-16 unit, as the canonical reads
   them, so a character past the BMP is two and `.` takes one half of it.
   Bytes that are no UTF-8 are read as JavaScript's decoder reads them: one
-  U+FFFD for each ill-formed run.
+  U+FFFD for each ill-formed run. A text want is searched for by its bytes,
+  as they are.

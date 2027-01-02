@@ -269,6 +269,75 @@ primary: pattern: {
     { fn: 'matchval', args: ['Z', 'a to z'], out: true }
     { fn: 'matchval', args: ['[a-z]', 'A'], out: false }
     { fn: 'matchval', args: ['.', 'a'], out: false }
+    { fn: 'matchval', args: ['AZ', 'az'], out: true }
+    { fn: 'matchval', args: ['az', 'AZ'], out: true }
+    { fn: 'matchval', args: ['IO', 'io'], out: true }
+    { fn: 'matchval', args: ['i', 'I'], out: true }
+    { fn: 'matchval', args: ['I', 'i'], out: true }
+    { fn: 'matchval', args: ['@', '`'], out: false }
+    { fn: 'matchval', args: ['`', '@'], out: false }
+    { fn: 'matchval', args: ['[', '{'], out: false }
+    { fn: 'matchval', args: ['{', '['], out: false }
+    { fn: 'matchval', args: ['é', 'café'], out: true }
+    { fn: 'matchval', args: ['É', 'CAFÉ'], out: true }
+    { fn: 'matchval', args: ['CAFé', 'un café'], out: true }
+    { fn: 'matchval', args: ['É', 'café'], out: false }
+    { fn: 'matchval', args: ['é', 'CAFÉ'], out: false }
+    { fn: 'matchval', args: ['CAFÉ', 'un café'], out: false }
+    { fn: 'matchval', args: ['ÉTÉ', 'été'], out: false }
+    { fn: 'matchval', args: ['xé', 'XéY'], out: true }
+    { fn: 'matchval', args: ['XÉ', 'xé'], out: false }
+    { fn: 'matchval', args: ['ß', 'SS'], out: false }
+    { fn: 'matchval', args: ['SS', 'ß'], out: false }
+    { fn: 'matchval', args: ['ẞ', 'ß'], out: false }
+    { fn: 'matchval', args: ['ÿ', 'Ÿ'], out: false }
+    { fn: 'matchval', args: ['µ', 'Μ'], out: false }
+    { fn: 'matchval', args: ['ας', 'ΑΣ'], out: false }
+    { fn: 'matchval', args: ['ασ', 'ΑΣ'], out: false }
+    { fn: 'matchval', args: ['σ', 'Σ'], out: false }
+    { fn: 'matchval', args: ['ς', 'Σ'], out: false }
+    { fn: 'matchval', args: ['ΟΔΥΣΣΕΎΣ', 'οδυσσεύς'], out: false }
+    { fn: 'matchval', args: ['ΟΔΥΣΣΕΎΣ', 'x ΟΔΥΣΣΕΎΣ'], out: true }
+    { fn: 'matchval', args: ['i', 'İ'], out: false }
+    { fn: 'matchval', args: ['i\u0307', 'İ'], out: false }
+    { fn: 'matchval', args: ['İ', 'i'], out: false }
+    { fn: 'matchval', args: ['İ', 'i\u0307'], out: false }
+    { fn: 'matchval', args: ['İ', 'xİ'], out: true }
+    { fn: 'matchval', args: ['ı', 'I'], out: false }
+    { fn: 'matchval', args: ['I', 'ı'], out: false }
+    { fn: 'matchval', args: ['i', 'ı'], out: false }
+    { fn: 'matchval', args: ['k', '\u212a'], out: false }
+    { fn: 'matchval', args: ['\u212a', 'k'], out: false }
+    { fn: 'matchval', args: ['å', '\u212b'], out: false }
+    { fn: 'matchval', args: ['s', 'ſ'], out: false }
+    { fn: 'matchval', args: ['ſ', 'S'], out: false }
+    { fn: 'matchval', args: ['é', 'e\u0301'], out: false }
+    { fn: 'matchval', args: ['e\u0301', 'é'], out: false }
+    { fn: 'matchval', args: ['E', 'e\u0301'], out: true }
+    { fn: 'matchval', args: ['\u0301', 'e\u0301'], out: true }
+    { fn: 'matchval', args: ['E\u0301', 'xe\u0301'], out: true }
+    { fn: 'matchval', args: ['e\u0301', 'xE\u0301'], out: true }
+    { fn: 'matchval', args: ['Ж', 'ж'], out: false }
+    { fn: 'matchval', args: ['\uab70', '\u13a0'], out: false }
+    { fn: 'matchval', args: ['\u13a0', '\uab70'], out: false }
+    { fn: 'matchval', args: ['\u10d0', '\u1c90'], out: false }
+    { fn: 'matchval', args: ['\u1c90', '\u10d0'], out: false }
+    { fn: 'matchval', args: ['𐐨', '𐐀'], out: false }
+    { fn: 'matchval', args: ['𐐀', '𐐨'], out: false }
+    { fn: 'matchval', args: ['Ａ', 'ａ'], out: false }
+    { fn: 'matchval', args: ['ⓐ', 'Ⓐ'], out: false }
+    { fn: 'matchval', args: ['ⅰ', 'Ⅰ'], out: false }
+    { fn: 'matchval', args: ['A😀', 'a😀b'], out: true }
+    { fn: 'matchval', args: ['😀B', 'a😀b'], out: true }
+    { fn: 'matchval', args: ['👨', '👨\u200d👩'], out: true }
+    { fn: 'matchval', args: ['\u200d', '👨\u200d👩'], out: true }
+    { fn: 'matchval', args: ['🇫', '🇫🇷'], out: true }
+    { fn: 'matchval', args: ['\r', 'a\r\nb'], out: true }
+    { fn: 'matchval', args: ['\n', 'a\r\nb'], out: true }
+    { fn: 'matchval', args: ['"A":', { 'a': 1 }], out: true }
+    { fn: 'matchval', args: ['É', { 'é': 1 }], out: false }
+    { fn: 'matchval', args: ['é', { 'é': 1 }], out: true }
+    { fn: 'matchval', args: ['TRUE', true], out: true }
   ]
 
 

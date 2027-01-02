@@ -72,5 +72,6 @@ consumer that copies this port's files takes that file too.
 - Where the program sets `Regexp.timeout`, a match that outlasts it is
   refused in the same way, with `pattern the engine refuses: /<source>/`.
 - A text is its bytes, read as UTF-8 whatever encoding the String names.
-  A run of bytes that is no UTF-8 is read as one U+FFFD, as a browser
-  reads it, so a match on such a text answers and does not raise.
+  A pattern reads a run of bytes that is no UTF-8 as one U+FFFD, as a
+  browser does, and a text want is searched for by its bytes, as they are.
+  So a match on such a text answers and does not raise.

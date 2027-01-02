@@ -528,8 +528,9 @@ function match(flags, index, entry, check, base) {
 }
 
 
-// Match one leaf. Strings are matched as /regex/ or as a case-insensitive
-// substring, which is what makes error-message expectations portable.
+// Match one leaf. A string is matched as a /pattern/, or as a substring that
+// ignores the case of A to Z, which is what makes error-message expectations
+// portable.
 function matchval(check, base) {
   const verdict = matchleaf(check, base)
   if ('string' === typeof verdict) {
@@ -555,6 +556,11 @@ function search(source, text) {
   } catch {
     return 'pattern the engine refuses: /' + source + '/'
   }
+}
+
+// A to Z in lower case, and every other letter as it stands.
+function fold(text) {
+  return text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase())
 }
 
 // Whether the want is found in the value, or one sentence for a pattern that
@@ -587,7 +593,7 @@ function matchleaf(check, base) {
       return checkpattern(rem[1]) ?? search(rem[1], basestr)
     }
 
-    return basestr.toLowerCase().includes(want.toLowerCase())
+    return fold(basestr).includes(fold(want))
   }
 
   if ('function' === typeof want) {

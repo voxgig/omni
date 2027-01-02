@@ -1,6 +1,6 @@
 # Status — where the next session starts
 
-Live snapshot: the first three paragraphs under "In flight" are current as of
+Live snapshot: the first four paragraphs under "In flight" are current as of
 2027-01-02, and the rest of that section as of 2026-10-16; everything from
 "Pick up first" on was last reviewed 2026-08-25 and is kept as it stood then,
 but for two notes dated 2027-01-01 and 2027-01-02 under "Known defects". The
@@ -13,21 +13,29 @@ status file is worse than none.
 
 ## In flight
 
-**Nothing is in flight.** The pattern subset, register 4.36 to 4.44, merged in
-the pull request that changed this sentence. A `/pattern/` want is held to one
-stated subset (`DOCS.md` §2.8) by a gate, `checkpattern`, which every port but
-boru carries, and inside the subset each port answers as the canonical's
-`RegExp` does, over UTF-16 units, up to the limits of an engine that §9 gives.
-`spec/ext.aon` holds 339 entries for it in the section `pattern`, and
+**Nothing is in flight.** Register 4.38 and 4.45 to 4.48 merged in the pull
+request that changed this sentence, and 4.36, 4.37 and 4.39 to 4.44, the
+pattern subset, in pull request 120. All of them are `DONE`. Whether a want is
+found in a value goes by one rule in every port but boru, which `DOCS.md` §2.4,
+§2.5 and §2.8 state. A `/pattern/` want is held to a subset by a gate,
+`checkpattern`, and is matched over UTF-16 units, up to the limits of an engine
+that §9 gives. A text want ignores the case of A to Z and of no other letter. A
+want that is the mark `__NULL__` or `__UNDEF__` is null. `spec/ext.aon` holds
+439 entries for this in the section `pattern`, and
 `tools/check-spec-patterns.js`, which `make spec-check` and CI both run, reads
-the wants of a compiled spec. Rows 4.36, 4.37 and 4.39 to 4.44 are `DONE`.
-**Row 4.38 waits for a decision:** how a text want is folded past ASCII, where
-fifteen ports part from `toLowerCase()`. boru is held and has no gate. Three
-things reach a consumer. A pattern outside the subset fails its entry with the
-gate's sentence, where it went to an engine as written. A perl subject is
-handed characters where it was handed bytes, and voxgig/struct's perl bridge
-has to stop decoding them (row 4.39). And a consumer that copies a port by
-file takes one file more in fifteen of them, which each port's README names.
+the patterns of a compiled spec. boru is held: it has no gate, and it lowers a
+text want as its host does.
+
+Seven things reach a consumer. A pattern outside the subset fails its entry
+with the gate's sentence, where it went to an engine as written. A perl subject
+is handed characters where it was handed bytes, and voxgig/struct's perl bridge
+has to stop decoding them (row 4.39). A consumer that copies a port by file
+takes one file more in fifteen of them, which each port's README names. A text
+want with a letter past ASCII in another case than the value's is no longer
+found (row 4.38). An `err` of `__NULL__` no longer passes on a message that
+holds those letters, in eight ports (row 4.46). In perl `5` and `"5"` are no
+longer equal (row 4.47). And a limit of an engine's own fails its entry where
+it ended the run, in nine ports (row 4.48).
 
 **Released: 0.3.0, on 2026-12-15.** `@voxgig/omni` and `@voxgig/omni-js` 0.3.0
 are on npm, each with a SLSA v1 provenance attestation, and the tags
@@ -40,17 +48,19 @@ go, rust and lean have no v0.3.0 tag: neither row changed them. Nothing under
 `typescript/` or `javascript/` differs between that tag and the merge of pull
 request 102.
 
-**Unreleased: register 4.21 to 4.44.** Rows 4.21 and 4.22 merged in pull
+**Unreleased: register 4.21 to 4.48.** Rows 4.21 and 4.22 merged in pull
 request 86 and rows 4.23 and 4.24 in pull request 89, both on 2026-12-28; rows
 4.25 to 4.30 in pull request 96 on 2026-12-30; rows 4.31 to 4.35 in pull
-request 102 on 2027-01-01; rows 4.36 to 4.44 in the one that the first
-paragraph of this section means. They change shipped code in the ports each
-row names: how a number is read and written, how a text want is folded, how a
-pattern is matched, and the order of a map's keys in a text. Rows 4.36 to 4.44
-change the two npm ports: `checkpattern` is a new export of each. Among the
-ports changed are the five that release by tag: go, rust, lean, clojure and
-dart have each changed since their newest tag. No version is changed yet.
-Every omni PR through #102 is merged. (No `main` hash here on purpose: this
+request 102 on 2027-01-01; rows 4.36, 4.37 and 4.39 to 4.44 in pull request 120
+on 2027-01-02; rows 4.38 and 4.45 to 4.48 in the one that the first paragraph
+of this section means. They change shipped code in the ports each row names:
+how a number is read and written, how a text want is folded, how a pattern is
+matched, the order of a map's keys in a text, and what a mark in a want means.
+The two npm ports change in rows 4.36 to 4.44, by which `checkpattern` is a new
+export of each, in row 4.38 and in row 4.48. Among the ports changed are the
+five that release by tag: go, rust, lean, clojure and dart have each changed
+since their newest tag. No version is changed yet.
+Every omni PR through #120 is merged. (No `main` hash here on purpose: this
 file is the starting point for the next session, and a tip recorded in the
 same commit that moves the tip is false the moment it merges.)
 

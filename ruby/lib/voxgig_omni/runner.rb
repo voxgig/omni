@@ -488,7 +488,8 @@ module VoxgigOmni
       Pattern.checkpattern(source)
     end
 
-    # Match one leaf: /regex/ or case-insensitive substring for strings.
+    # Match one leaf: for a string, a /pattern/, or a substring that ignores the
+    # case of A to Z.
     def matchval(check, base)
       verdict = matchleaf(check, base)
       raise OmniError, 'omni: ' + verdict if verdict.is_a?(String)
@@ -514,6 +515,12 @@ module VoxgigOmni
       want.byteslice(1, want.bytesize - 2)
     end
 
+    # The bytes of a text, with A to Z in lower case and every other one as it
+    # stands.
+    def fold(text)
+      text.b.downcase(:ascii)
+    end
+
     # Whether the want is found in the value, or one sentence for a pattern
     # that is refused.
     def matchleaf(check, base)
@@ -529,12 +536,12 @@ module VoxgigOmni
         # everything, so `match:{out:""}` (or `err:""`) would accept any value.
         return base == '' if want == ''
 
-        basestr = U.astext(U.stringify(base))
+        basestr = U.stringify(base)
 
         source = sourceof(want)
-        return Pattern.search(source, basestr) unless source.nil?
+        return Pattern.search(source, U.astext(basestr)) unless source.nil?
 
-        return basestr.downcase.include?(U.astext(want).downcase)
+        return fold(basestr).include?(fold(want))
       end
 
       return true if want.is_a?(Proc) || want.is_a?(Method)

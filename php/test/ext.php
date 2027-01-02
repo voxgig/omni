@@ -144,9 +144,9 @@ const REFUSED = 'pattern the engine refuses: ';
 const PAIR = "\u{1F600}";
 
 /**
- * The bytes of a text, a want, and whether the want is found. A run of bytes
- * that is no UTF-8 is read as one U+FFFD, and the byte that ended the run is
- * read again.
+ * The bytes of a text, a want, and whether the want is found. A pattern reads
+ * a run of bytes that is no UTF-8 as one U+FFFD, and the byte that ended the
+ * run again. A want that is a text is searched for by its bytes.
  */
 const ILLFORMED = [
     ['41', '/^\u0041$/', true],
@@ -205,6 +205,10 @@ const ILLFORMED = [
     ['41 FF 42', 'b', true],
     ['C3', 'a', false],
     ['F0 9F 98', 'x', false],
+    ['C3 41', 'a', true],
+    ['41 FF 42', "\xffb", true],
+    ['E2 82', "\u{FFFD}", false],
+    ['FF', "\xfe", false],
 ];
 
 $only = $argv[1] ?? null;

@@ -796,9 +796,9 @@ fn matchleaf(alloc: std.mem.Allocator, check: Maybe, base: Maybe) error{OutOfMem
     return .{ .found = deepequal(want, base) };
 }
 
-/// Match one leaf: /pattern/ or case-insensitive substring for strings. The
-/// answer is no for a pattern outside the subset, which `checkpattern`
-/// explains.
+/// Match one leaf: for a string, a /pattern/, or a substring that ignores the
+/// case of A to Z. The answer is no for a pattern outside the subset, which
+/// `checkpattern` explains.
 pub fn matchval(alloc: std.mem.Allocator, check: Maybe, base: Maybe) !bool {
     return switch (try matchleaf(alloc, check, base)) {
         .found => |hit| hit,

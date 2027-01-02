@@ -35,8 +35,9 @@ func expectgate(t *testing.T, source string, expected string) {
 	}
 }
 
-// Each text is its bytes, and each want is found in it or not once the text
-// is read as the units of UTF-16, an ill-formed run as one U+FFFD.
+// Each text is its bytes. A pattern is found in it or not once it is read as
+// the units of UTF-16, an ill-formed run as one U+FFFD. A want that is a text
+// is searched for by its bytes.
 var UTF8ROWS = []struct {
 	text  string
 	want  string
@@ -94,6 +95,10 @@ var UTF8ROWS = []struct {
 	{"\x41\xFF\x42", `b`, true},
 	{"\xC3", `a`, false},
 	{"\xF0\x9F\x98", `x`, false},
+	{"\xC3\x41", `a`, true},
+	{"\x41\xFF\x42", "\xFFb", true},
+	{"\xE2\x82", "\uFFFD", false},
+	{"\xFF", "\xFE", false},
 }
 
 func TestPattern(t *testing.T) {

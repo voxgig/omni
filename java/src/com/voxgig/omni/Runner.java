@@ -15,7 +15,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -966,8 +965,9 @@ public final class Runner {
   }
 
   /**
-   * Match one leaf: a /pattern/ of the subset, or a case-insensitive
-   * substring. A pattern that is refused is an OmniError.
+   * Match one leaf: for a string, a /pattern/ of the subset, or a substring
+   * that ignores the case of A to Z. A pattern that is refused is an
+   * OmniError.
    */
   public static boolean matchval(Object check, Object base) {
     Object verdict = matchleaf(check, base);
@@ -1008,6 +1008,17 @@ public final class Runner {
     return want.substring(1, last);
   }
 
+  // A to Z in lower case, and every other letter as it stands.
+  private static String fold(String text) {
+    char[] units = text.toCharArray();
+    for (int at = 0; at < units.length; at++) {
+      if ('A' <= units[at] && units[at] <= 'Z') {
+        units[at] += 'a' - 'A';
+      }
+    }
+    return new String(units);
+  }
+
   // Whether the want is found in the value, a Boolean, or one sentence for a
   // pattern that is refused, a String.
   private static Object matchleaf(Object check, Object base) {
@@ -1035,7 +1046,7 @@ public final class Runner {
         return Subset.find(source, basestr);
       }
 
-      return basestr.toLowerCase(Locale.ROOT).contains(want.toLowerCase(Locale.ROOT));
+      return fold(basestr).contains(fold(want));
     }
 
     return Util.deepequal(check, base);

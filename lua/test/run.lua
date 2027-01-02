@@ -557,7 +557,8 @@ local UTF8UNITS = {
     { 0x0061, 0xFFFD, 0xFFFD, 0xFFFD, 0x0062, 0xFFFD, 0x0063, 0xFFFD, 0xFFFD, 0x0064 } },
 }
 
--- What another rule of reading would find, and three wants that are texts.
+-- What another rule of reading would find, and wants that are texts, which
+-- are searched for by their bytes.
 local UTF8WANTS = {
   { { 0xC3 }, '/^\\u00c3$/', false },
   { { 0xC3 }, '/^$/', false },
@@ -572,6 +573,10 @@ local UTF8WANTS = {
   { { 0x41, 0xFF, 0x42 }, 'b', true },
   { { 0xC3 }, 'a', false },
   { { 0xF0, 0x9F, 0x98 }, 'x', false },
+  { { 0xC3, 0x41 }, 'a', true },
+  { { 0x41, 0xFF, 0x42 }, '\xffb', true },
+  { { 0xE2, 0x82 }, '\u{FFFD}', false },
+  { { 0xFF }, '\xfe', false },
 }
 
 local function bytestext(bytes)

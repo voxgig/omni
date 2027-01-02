@@ -220,8 +220,9 @@ public func errmessage(_ err: Error) -> String {
   return "\(err)"
 }
 
-/// Match one leaf: /pattern/ or case-insensitive substring for strings. A
-/// pattern outside the subset matches nothing: `checkpattern` says why.
+/// Match one leaf: for a string, a /pattern/, or a substring that ignores the
+/// case of A to Z. A pattern outside the subset matches nothing:
+/// `checkpattern` says why.
 public func matchval(_ check: Json, _ base: Json) -> Bool {
   return matchleaf(check, base).found
 }
@@ -241,6 +242,12 @@ private func sourceof(_ want: String) -> String? {
     return nil
   }
   return String(decoding: inner, as: UTF16.self)
+}
+
+// The bytes of a text, with A to Z in lower case and every other one as it
+// stands. To a String, two spellings of one letter are equal.
+private func fold(_ text: String) -> Data {
+  return Data(text.utf8.map { 0x41 <= $0 && $0 <= 0x5a ? $0 + 0x20 : $0 })
 }
 
 // `refused` is the sentence for a want that is a pattern outside the subset.
@@ -270,7 +277,7 @@ private func matchleaf(_ check: Json, _ base: Json) -> (found: Bool, refused: St
       return findpattern(source, basestr)
     }
 
-    return (basestr.lowercased().contains(text.lowercased()), nil)
+    return (nil != fold(basestr).range(of: fold(text)), nil)
   }
 
   return (deepequal(want, base), nil)

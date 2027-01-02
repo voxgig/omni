@@ -505,7 +505,8 @@ def match(flags: dict, index: int, entry: dict, check: Any, base: Any) -> None:
 
 
 def matchval(check: Any, base: Any) -> bool:
-    """Match one leaf: /regex/ or case-insensitive substring for strings."""
+    """Match one leaf: for a string, a /pattern/, or a substring that ignores
+    the case of A to Z."""
     verdict = matchleaf(check, base)
     if isinstance(verdict, str):
         raise OmniError('omni: ' + verdict)
@@ -530,6 +531,14 @@ def sourceof(want: str) -> Optional[str]:
         if lineend in source:
             return None
     return source
+
+
+LOWERAZ = {unit: unit + 32 for unit in range(ord('A'), ord('Z') + 1)}
+
+
+def fold(text: str) -> str:
+    """A to Z in lower case, and every other letter as it stands."""
+    return text.translate(LOWERAZ)
 
 
 def matchleaf(check: Any, base: Any) -> Union[bool, str]:
@@ -560,7 +569,7 @@ def matchleaf(check: Any, base: Any) -> Union[bool, str]:
         if source is not None:
             return search(source, basestr)
 
-        return want.lower() in basestr.lower()
+        return fold(want) in fold(basestr)
 
     if callable(want):
         return True

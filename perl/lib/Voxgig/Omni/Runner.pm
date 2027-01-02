@@ -576,7 +576,8 @@ sub match {
     walk( clone($check), $apply );
 }
 
-# Match one leaf: /regex/ or case-insensitive substring for strings.
+# Match one leaf: for a string, a /pattern/, or a substring that ignores the
+# case of A to Z.
 sub matchval {
     my ( $check, $base ) = @_;
     my ( $yes, $refusal ) = matchleaf( $check, $base );
@@ -601,6 +602,9 @@ sub sourceof {
     return undef if $source =~ /[\x{A}\x{D}\x{2028}\x{2029}]/;
     return $source;
 }
+
+# A to Z in lower case, and every other letter as it stands.
+sub _fold { return $_[0] =~ tr/A-Z/a-z/r }
 
 # One leaf: yes or no, or nothing and the gate's sentence for a want that is
 # a pattern outside the subset.
@@ -630,7 +634,7 @@ sub matchleaf {
         my $source = sourceof($want);
         return search( $source, $basestr ) if defined $source;
 
-        return ( index( lc($basestr), lc($want) ) >= 0 ) ? 1 : 0;
+        return 0 <= index( _fold($basestr), _fold($want) ) ? 1 : 0;
     }
 
     return deepequal( $want, $base );

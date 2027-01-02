@@ -45,7 +45,6 @@ local ENTRYFIELDS = { 'in', 'args', 'ctx', 'out', 'err', 'match', 'client', 'id'
 -- Entry fields a capability adds, permitted only in a spec that requires it.
 local CAPFIELDS = { fn = 'fn', wait = 'wait' }
 
--- Linear membership check (Lua has no Array#includes).
 -- The letters A to Z in lower case. string.lower follows the locale: in
 -- Turkish it leaves I as it is.
 local function fold(text)
@@ -54,6 +53,7 @@ local function fold(text)
   end))
 end
 
+-- Linear membership check (Lua has no Array#includes).
 local function contains(list, value)
   for _, item in ipairs(list) do
     if item == value then
@@ -301,7 +301,8 @@ local function matchleaf(check, base)
   return u.deepequal(want, base)
 end
 
---- Match one leaf: /regex/ or case-insensitive substring for strings.
+--- Match one leaf: for a string, a /pattern/, or a substring that ignores the
+--- case of A to Z.
 function M.matchval(check, base)
   local verdict = matchleaf(check, base)
   if 'string' == type(verdict) then

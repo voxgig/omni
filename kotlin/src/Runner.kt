@@ -172,8 +172,8 @@ fun errify(err: Throwable): Json =
 fun errmessage(err: Throwable): String = err.message ?: (err::class.simpleName ?: "Error")
 
 /**
- * Match one leaf: a /pattern/ of the subset, or a case-insensitive
- * substring. A pattern that is refused is an OmniError.
+ * Match one leaf: for a string, a /pattern/ of the subset, or a substring
+ * that ignores the case of A to Z. A pattern that is refused is an OmniError.
  */
 fun matchval(check: Json, base: Json): Boolean =
     when (val verdict = matchleaf(check, base)) {
@@ -198,6 +198,17 @@ private fun sourceof(want: String): String? {
         }
     }
     return want.substring(1, last)
+}
+
+// A to Z in lower case, and every other letter as it stands.
+private fun fold(text: String): String {
+    val units = text.toCharArray()
+    for (at in units.indices) {
+        if (units[at] in 'A'..'Z') {
+            units[at] = units[at] + ('a' - 'A')
+        }
+    }
+    return String(units)
 }
 
 // Whether the want is found in the value, a Boolean, or one sentence for a
@@ -227,7 +238,7 @@ private fun matchleaf(check: Json, base: Json): Any {
             return Subset.find(source, basestr)
         }
 
-        return basestr.lowercase().contains(want.lowercase())
+        return fold(basestr).contains(fold(want))
     }
 
     return deepequal(check, base)
